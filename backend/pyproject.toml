@@ -1,0 +1,25 @@
+[project]
+name = "traceiq-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "fastapi==0.166.0",
+  "uvicorn[standard]==0.56.0",
+  "pydantic==2.14.4",
+  "pydantic-settings>=2.6",
+  "sqlalchemy==2.1.10",
+  "alembic==1.20.1",
+  "httpx==0.29.0",
+  "argon2-cffi==25.1.0",
+  "google-genai==3.9.0",
+  "asyncpg==0.32.0",
+]
+
+[dependency-groups]
+dev = ["pytest>=8", "pytest-asyncio>=0.24", "respx>=0.21"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["live: requires real GEMINI_API_KEY and running stack"]
+addopts = "-m 'not live'"
+asyncio_mode = "auto"
