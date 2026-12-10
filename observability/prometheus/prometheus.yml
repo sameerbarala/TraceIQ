@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+scrape_configs:
+  - job_name: shopiq
+    static_configs:
+      - targets: ["shopiq-gateway:8000"]
+        labels: {component: api-gateway}
+      - targets: ["shopiq-orders:8000"]
+        labels: {component: order-service}
+      - targets: ["shopiq-payment:8000"]
+        labels: {component: payment-service}
+  - job_name: postgres
+    static_configs:
+      - targets: ["postgres-exporter:9187"]
+        labels: {component: postgresql}

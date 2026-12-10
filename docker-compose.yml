@@ -1,0 +1,140 @@
+name: traceiq
+
+x-shopiq-svc: &shopiq-svc
+  build: {context: ./shopiq, dockerfile: Dockerfile}
+  restart: unless-stopped
+  networks: [shopiq-net, obs-net]
+  volumes: [shopiq-logs:/var/log/shopiq]
+  environment: &shopiq-env
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    LAB_TOKEN: ${LAB_TOKEN:?set LAB_TOKEN in .env}
+    DB_HOST: shopiq-postgres
+    DB_USER: shopiq
+    DB_NAME: shopiq
+    DB_PASSWORD: ${SHOPIQ_DB_PASSWORD:?set SHOPIQ_DB_PASSWORD in .env}
+  deploy: {resources: {limits: {memory: 256m}}}
+
+services:
+  # ---------------- ShopIQ (system under test) ----------------
+  shopiq-postgres:
+    image: ${HUB_MIRROR:-docker.io}/library/postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shopiq
+      POSTGRES_DB: shopiq
+      POSTGRES_PASSWORD: ${SHOPIQ_DB_PASSWORD:?set SHOPIQ_DB_PASSWORD in .env}
+      PROBE_PASSWORD: ${SHOPIQ_PROBE_PASSWORD:?set SHOPIQ_PROBE_PASSWORD in .env}
+    volumes:
+      - shopiq-pgdata:/var/lib/postgresql/data
+      - ./shopiq/database:/docker-entrypoint-initdb.d:ro
+    networks: [shopiq-net]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shopiq -d shopiq"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  shopiq-payment:
+    <<: *shopiq-svc
+    build: {context: ./shopiq, args: {SERVICE: payment, HUB_MIRROR: "${HUB_MIRROR:-docker.io}"}}
+    environment: {<<: *shopiq-env, SERVICE_NAME: payment-service, DB_POOL_SIZE: "5"}
+    depends_on: {shopiq-postgres: {condition: service_healthy}}
+
+  shopiq-orders:
+    <<: *shopiq-svc
+    build: {context: ./shopiq, args: {SERVICE: orders, HUB_MIRROR: "${HUB_MIRROR:-docker.io}"}}
+    environment: {<<: *shopiq-env, SERVICE_NAME: order-service, PAYMENT_URL: "http://shopiq-payment:8000"}
+    depends_on: {shopiq-postgres: {condition: service_healthy}}
+
+  shopiq-gateway:
+    <<: *shopiq-svc
+    build: {context: ./shopiq, args: {SERVICE: gateway, HUB_MIRROR: "${HUB_MIRROR:-docker.io}"}}
+    environment: {<<: *shopiq-env, SERVICE_NAME: api-gateway, ORDERS_URL: "http://shopiq-orders:8000"}
+
+  shopiq-frontend:
+    build: {context: ./shopiq/frontend, args: {HUB_MIRROR: "${HUB_MIRROR:-docker.io}"}}
+    restart: unless-stopped
+    networks: [shopiq-net]
+    ports: ["127.0.0.1:${SHOPIQ_PORT:-8080}:80"]
+    depends_on: [shopiq-gateway]
+
+  # ---------------- Observability ----------------
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.16.0
+    restart: unless-stopped
+    environment:
+      DATA_SOURCE_NAME: "postgresql://traceiq_probe:${SHOPIQ_PROBE_PASSWORD}@shopiq-postgres:5432/shopiq?sslmode=disable"
+    networks: [shopiq-net, obs-net]
+
+  otel-collector:
+    image: ${HUB_MIRROR:-docker.io}/otel/opentelemetry-collector-contrib:0.115.1
+    restart: unless-stopped
+    command: ["--config=/etc/otelcol/config.yaml"]
+    volumes: [./observability/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro]
+    networks: [obs-net]
+    depends_on: [jaeger]
+
+  jaeger:
+    image: ${HUB_MIRROR:-docker.io}/jaegertracing/all-in-one:1.64.0
+    restart: unless-stopped
+    environment: {MEMORY_MAX_TRACES: "50000", COLLECTOR_OTLP_ENABLED: "true"}
+    networks: [obs-net]
+    ports: ["127.0.0.1:${JAEGER_UI_PORT:-16686}:16686"]
+
+  prometheus:
+    image: ${HUB_MIRROR:-docker.io}/prom/prometheus:v3.0.1
+    restart: unless-stopped
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=7d"]
+    volumes:
+      - ./observability/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    networks: [obs-net]
+    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
+
+  # ---------------- TraceIQ ----------------
+  traceiq-backend:
+    build: {context: ./backend, args: {HUB_MIRROR: "${HUB_MIRROR:-docker.io}"}}
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      DATABASE_URL: sqlite:////data/traceiq.db
+      PROMETHEUS_URL: http://prometheus:9090
+      JAEGER_URL: http://jaeger:16686
+      SHOPIQ_LOG_DIR: /shopiq-logs
+      SHOPIQ_GATEWAY_URL: http://shopiq-gateway:8000
+      SHOPIQ_ORDERS_URL: http://shopiq-orders:8000
+      SHOPIQ_PAYMENT_URL: http://shopiq-payment:8000
+      SHOPIQ_DB_HOST: shopiq-postgres
+      FAULT_SCENARIOS_FILE: /fault-lab/scenarios.json
+      GROUND_TRUTH_FILE: /evaluation/ground-truth.json
+    volumes:
+      - traceiq-data:/data
+      - shopiq-logs:/shopiq-logs:ro
+      - ./fault-lab/scenarios/scenarios.json:/fault-lab/scenarios.json:ro
+      - ./evaluation/ground-truth/ground-truth.json:/evaluation/ground-truth.json:ro
+      - ./evaluation/results:/evaluation-results
+    networks: [traceiq-net, obs-net, shopiq-net]
+    ports: ["127.0.0.1:${TRACEIQ_API_PORT:-8000}:8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/api/healthz',timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  traceiq-frontend:
+    build: {context: ./frontend, args: {HUB_MIRROR: "${HUB_MIRROR:-docker.io}"}}
+    restart: unless-stopped
+    networks: [traceiq-net]
+    ports: ["127.0.0.1:${TRACEIQ_UI_PORT:-5173}:80"]
+    depends_on: [traceiq-backend]
+
+networks:
+  shopiq-net: {}
+  obs-net: {}
+  traceiq-net: {}
+
+volumes:
+  shopiq-pgdata: {}
+  shopiq-logs: {}
+  prometheus-data: {}
+  traceiq-data: {}

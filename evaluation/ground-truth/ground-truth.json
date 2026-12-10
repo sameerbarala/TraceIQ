@@ -1,0 +1,20 @@
+{
+  "_note": "Ground truth for the independent evaluator ONLY. Must never be read by backend/app/investigation or backend/app/gemini.",
+  "taxonomy": {
+    "components": ["api-gateway", "order-service", "payment-service", "postgresql", "none"],
+    "categories": ["unavailable", "connection_configuration", "authentication_failure", "application_error", "latency", "resource_exhaustion", "no_fault"]
+  },
+  "labels": {
+    "F01": {"component": "postgresql", "category": "unavailable"},
+    "F02": {"component": "payment-service", "category": "connection_configuration", "accept_components": ["postgresql"]},
+    "F03": {"component": "payment-service", "category": "authentication_failure", "accept_components": ["postgresql"]},
+    "F04": {"component": "payment-service", "category": "unavailable"},
+    "F05": {"component": "payment-service", "category": "application_error"},
+    "F06": {"component": "order-service", "category": "unavailable"},
+    "F07": {"component": "payment-service", "category": "latency"},
+    "F08": {"component": "order-service", "category": "latency"},
+    "F09": {"component": "postgresql", "category": "latency"},
+    "F10": {"component": "postgresql", "category": "resource_exhaustion", "accept_components": ["payment-service"]},
+    "H00": {"component": "none", "category": "no_fault"}
+  }
+}
