@@ -211,15 +211,13 @@ async def run_investigation(db: Session, run: InvestigationRun, llm: LLMClient |
                     "window_end": inc.window_end.isoformat(), "observations": inc.observations}
     topology = {"services": [{"id": d["id"], "kind": d["kind"], "role": d["description"]} for d in service_defs()],
                 "calls": [f"{a} -> {b}" for a, b in CONFIGURED_EDGES]}
-    if llm is None:
-        llm = get_llm()  # raises GeminiError(missing_key) when not configured
-
     if run.mode == "baseline":
         # single prompt, same snapshot, chronological raw evidence, no DER / diagnostics / extra rounds
         set_stage(db, run, "correlating_events", "baseline: no correlation or ranking")
         pool = sorted(cands, key=lambda c: c["timestamp"] or now())[:150]
         evidence = _persist_evidence(db, run, pool, 1)
         set_stage(db, run, "communicating_with_gemini", f"baseline single prompt with {len(evidence)} items")
+        llm = llm or get_llm()  # raises GeminiError(missing_key) when not configured
         out = await _ask(db, run, llm, SYSTEM_BASELINE, build_prompt(incident_ctx, topology, evidence, [], None, run.source_status, None))
         run.rounds = 1
         set_stage(db, run, "validating_evidence", "scoring references (does not alter baseline output)")
@@ -248,6 +246,7 @@ async def run_investigation(db: Session, run: InvestigationRun, llm: LLMClient |
         run.rounds = round_no
         evidence = _evidence_dicts(db, run)
         set_stage(db, run, "communicating_with_gemini", f"round {round_no}: {len(evidence)} evidence items")
+        llm = llm or get_llm()  # raises GeminiError(missing_key) when not configured
         out = await _ask(db, run, llm, SYSTEM_TRACEIQ,
                          build_prompt(incident_ctx, topology, evidence, diags, previous, run.source_status, feedback))
         set_stage(db, run, "generating_hypotheses", f"{len(out.hypotheses)} hypotheses received")

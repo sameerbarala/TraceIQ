@@ -25,13 +25,15 @@ Last updated: 2026-12-10 (session 1). Read `CLAUDE.md` first.
 | Ground truth `evaluation/ground-truth/ground-truth.json` (isolated) | written |
 | TraceIQ backend foundation: settings, SQLite (WAL, FK), all models, Alembic initial migration, auth (Argon2id, hashed session tokens, HttpOnly cookie, CSRF header, login rate limit), RBAC, admin users, audit log, bootstrap admin + judge account | `cd backend && uv run pytest` → **10 passed** |
 
+| Backend investigation engine: telemetry collectors (`app/telemetry/sources.py`), redaction, candidate building + correlation (`app/evidence/candidates.py`), DER (`app/evidence/der.py`), Gemini client/schema/prompts (`app/gemini/`), validation (`app/evidence/validation.py`), allowlisted diagnostics, multi-round orchestration (`app/investigation/engine.py`), persisted single worker + restart reconciliation | pytest (labelled `FakeGeminiClient`) + **live run against real ShopIQ fault F05**: 12+ real evidence items, 2 real diagnostics, run ended `inconclusive: gemini_missing_key` (correct, key not set) |
+| Review / recovery state machine, recommendation templates, approval hash binding, perform (approved-only), verification (health + DB probe + live checkouts), reports JSON export | pytest bypass tests (perform/verify/approve-with-stale-hash/viewer) |
+| Lab API (scenarios, status/history, inject, emergency reset, traffic) | live: F05 inject + 10 checkouts all failed + reset |
+| Evaluation runner/scoring/API (`app/evaluation/`) | scoring unit test only; **no live benchmark yet (needs Gemini key)** |
+| Backend Docker image + container in compose | container healthy, migrations ran, admin bootstrap login works |
+
 ## In progress / remaining (in order)
-1. Backend: incidents API, services/dependencies/dashboard API, telemetry collectors (log files, Prometheus, Jaeger, health), redaction, correlation, DER ranking, persisted job worker (`app/investigation/worker.py` is a placeholder).
-2. Gemini client (`google-genai` 3.9.0: `client.aio.models.generate_content(..., config=GenerateContentConfig(response_mime_type="application/json", response_schema=Model))`), evidence validation, diagnostics allowlist, budgets, inconclusive handling.
-3. Review state machine, recovery approval/verification, reports (JSON + PDF later).
-4. Lab API (admin; calls ShopIQ internal endpoints with LAB_TOKEN; traffic generator) — host-script scenarios shown as instructions only.
-5. Evaluation: baseline single-prompt, snapshot reuse, scorer vs ground truth, CLI `scripts/evaluate.py`, API.
-6. Backend Dockerfile + add `traceiq-backend` / `traceiq-frontend` to running stack (compose entries already written, Dockerfiles missing).
+0. **Add GEMINI_API_KEY to .env**, `docker compose up -d --build traceiq-backend`, run a live investigation and confirm structured output works with the chosen model (response_schema from Pydantic incl. maxItems constraints — untested against live API).
+5. CLI `scripts/evaluate.py` (host-side; can run F01/F04/F06 via docker compose) — not written yet.
 7. Frontend (React/Vite/Tailwind/Recharts/React Flow/TanStack Query) — all 13 page groups. Not started.
 8. Vitest, Playwright E2E, GitHub Actions CI, README + docs/*.md.
 
@@ -42,6 +44,7 @@ Last updated: 2026-12-10 (session 1). Read `CLAUDE.md` first.
 
 ## Tests executed
 - 2026-12-10 `backend: uv run pytest -q` → 10 passed (auth/RBAC/CSRF/session expiry/rate limit/admin).
+- 2026-12-10 `backend: uv run pytest -q` → **29 passed** (adds engine, DER, redaction, validation, Gemini failure kinds, missing telemetry, cancellation, restart reconciliation, review/recovery bypass, reports, scoring).
 - Manual: healthy checkout, idempotent replay, F03 fault + reset (see above).
 
 ## Running stack right now
