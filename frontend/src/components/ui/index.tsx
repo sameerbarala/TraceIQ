@@ -54,8 +54,8 @@ export const Select = ({ className, ...p }: SelectHTMLAttributes<HTMLSelectEleme
 export const Label = ({ children, htmlFor, className }: { children: ReactNode; htmlFor?: string; className?: string }) => (
   <label htmlFor={htmlFor} className={cn("text-xs font-medium text-muted", className)}>{children}</label>);
 export const Field = ({ label, children, hint, error }: { label: string; children: ReactNode; hint?: string; error?: string }) => (
-  <div className="grid gap-1.5"><span className="text-xs font-medium text-muted">{label}</span>{children}
-    {error ? <span className="text-xs text-bad">{error}</span> : hint && <span className="text-xs text-muted/80">{hint}</span>}</div>);
+  <label className="grid gap-1.5"><span className="text-xs font-medium text-muted">{label}</span>{children}
+    {error ? <span className="text-xs text-bad">{error}</span> : hint && <span className="text-xs text-muted/80">{hint}</span>}</label>);
 
 export const Skeleton = ({ className }: { className?: string }) => <div className={cn("animate-pulse rounded-md bg-surface-2", className)} />;
 export const Spinner = ({ label = "Loading…" }: { label?: string }) => (

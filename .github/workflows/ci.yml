@@ -1,0 +1,28 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: backend}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - run: uv sync --frozen
+      - run: uv run pytest -q
+  frontend:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: frontend}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: 24}
+      - run: npm ci
+      - run: npx tsc -p tsconfig.json --noEmit
+      - run: npx vitest run
+      - run: npx vite build
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env && sed -i 's/^SECRET_KEY=$/SECRET_KEY=ci/;s/^SHOPIQ_DB_PASSWORD=$/SHOPIQ_DB_PASSWORD=ci-db-pass/;s/^SHOPIQ_PROBE_PASSWORD=$/SHOPIQ_PROBE_PASSWORD=ci-probe/;s/^LAB_TOKEN=$/LAB_TOKEN=ci-lab/' .env
+      - run: docker compose config -q

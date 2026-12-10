@@ -94,6 +94,30 @@ async def run_scenario(eval_id: str, sid: str, approaches_order: list[str], user
             await asyncio.sleep(10)
 
 
+HOST_COMMANDS = {"inject": "./fault-lab/scripts/fault.sh {sid}", "reset": "./fault-lab/scripts/fault.sh reset"}
+
+
+def operator_hook(eval_id: str, timeout_s: int = 600) -> HostHook:
+    """Pause the benchmark until an operator (or scripts/evaluate.py on the host) runs the host command and
+    acknowledges it via POST /api/evaluation/runs/{id}/host-ack. TraceIQ itself never touches Docker."""
+    async def hook(sid: str, action: str) -> bool:
+        cmd = HOST_COMMANDS[action].format(sid=sid)
+        _update(eval_id, awaiting_host={"scenario_id": sid, "action": action, "command": cmd}, host_ack=None)
+        for _ in range(timeout_s // 2):
+            await asyncio.sleep(2)
+            with SessionLocal() as db:
+                prog = db.get(EvaluationRun, eval_id).progress
+            ack = prog.get("host_ack")
+            if ack and ack.get("scenario_id") == sid and ack.get("action") == action:
+                _update(eval_id, awaiting_host=None)
+                if action == "inject":
+                    await asyncio.sleep(5)
+                return bool(ack.get("success"))
+        _update(eval_id, awaiting_host=None)
+        return False
+    return hook
+
+
 def _system_user(db) -> str:
     from app.models import User
     return db.scalar(select(User.id).where(User.role == "admin").limit(1))
@@ -151,7 +175,9 @@ def summarize(results: list[EvaluationResult]) -> dict:
     return out
 
 
-async def run_evaluation(eval_id: str, host_hook: HostHook | None = None, llm=None) -> None:
+async def run_evaluation(eval_id: str, host_hook: HostHook | None = None, llm=None, include_host: bool = False) -> None:
+    if include_host and host_hook is None:
+        host_hook = operator_hook(eval_id)
     with SessionLocal() as db:
         ev = db.get(EvaluationRun, eval_id)
         ev.status = "running"

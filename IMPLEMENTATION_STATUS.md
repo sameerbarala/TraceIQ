@@ -1,51 +1,51 @@
 # IMPLEMENTATION_STATUS.md
 
-Last updated: 2026-12-10 (session 1). Read `CLAUDE.md` first.
+Last updated: 2026-12-10 (end of session 1). Read `CLAUDE.md` first. Git history has one commit per work unit.
 
-## Environment (verified session 1)
-- macOS, Python 3.13 (host, via `uv`), Node 24.15, npm 11, Docker 29.8 (Docker Desktop), git.
-- **Docker Desktop could not reach `docker.io` directly** (auth.docker.io unreachable from the VM) while the
-  host could. Workaround: `HUB_MIRROR=mirror.gcr.io` in `.env` (compose + Dockerfiles take `HUB_MIRROR`;
-  default `docker.io`). Container DNS was intermittently failing during the first build; a retry succeeded.
-- `.env` was generated locally with random secrets (git-ignored). `GEMINI_API_KEY` is **empty** → the team must
-  add it before any live investigation.
+## Environment (verified)
+- macOS, host Python 3.13 via `uv`, Node 24.15, Docker 29.8 (Docker Desktop), git.
+- Docker Desktop could not reach `docker.io` directly; `.env` uses `HUB_MIRROR=mirror.gcr.io` (configurable).
+- `.env` was generated with random local secrets (git-ignored). **`GEMINI_API_KEY` is empty** — the single biggest blocker.
+- Whole stack (11 containers) is running: `docker compose ps`.
 
 ## Completed and verified
-| Item | Verification |
+| Area | Verification performed |
 |---|---|
-| Project docs: CLAUDE.md, AGENTS.md, IMPLEMENTATION_PLAN.md | written |
-| ShopIQ Postgres schema + seed (`shopiq/database`) incl. restricted `traceiq_probe` role | container healthy, products served |
-| ShopIQ payment / orders / gateway services (FastAPI, asyncpg, idempotency keys) | `curl` checkout via storefront nginx → 200 `paid`; same idempotency key replays same order |
-| Storefront (`shopiq/frontend`, static, nginx proxy `/api`) | catalogue JSON served via :8080; UI not yet clicked through in a browser |
-| JSON structured logs → shared volume `shopiq-logs` | log lines contain request_id, trace_id, span_id, status, duration |
-| Prometheus scraping 3 services + postgres-exporter | `up` = 1 for all four components |
-| OTel → collector → Jaeger | Jaeger lists api-gateway, order-service, payment-service |
-| Fault knobs `/internal/lab/{state,apply,reset}` (LAB_TOKEN) | F03 bad credentials → real `InvalidPasswordError`, checkout 502; reset restores |
-| Fault catalogue `fault-lab/scenarios/scenarios.json` + host script `fault-lab/scripts/fault.sh` | file written; F01/F04/F06 script not yet executed |
-| Ground truth `evaluation/ground-truth/ground-truth.json` (isolated) | written |
-| TraceIQ backend foundation: settings, SQLite (WAL, FK), all models, Alembic initial migration, auth (Argon2id, hashed session tokens, HttpOnly cookie, CSRF header, login rate limit), RBAC, admin users, audit log, bootstrap admin + judge account | `cd backend && uv run pytest` → **10 passed** |
+| ShopIQ: Postgres schema/seed, payment/orders/gateway (FastAPI+asyncpg, idempotency), static storefront | curl + Playwright: healthy checkout → `paid`; idempotent replay; failing checkout under fault |
+| Observability: JSON logs (shared ro volume), Prometheus (+postgres-exporter), OTel→Collector→Jaeger | all 4 `up`=1; Jaeger lists 3 services; logs carry request/trace/span IDs |
+| Fault lab: token-guarded knobs, F02/F03/F05/F07–F10 via API, F01/F04/F06 host script | F03 and F05 injected live and reset; **F01/F04/F06 script and F02/F07–F10 not yet exercised live** |
+| Auth/RBAC/CSRF/sessions/rate limit/admin users/audit/bootstrap | pytest |
+| Investigation engine: collectors, redaction, candidates, DER, Gemini client (google-genai 3.9 structured output), validation, allowlisted diagnostics, 2-round orchestration, cancellation, restart reconciliation | pytest with labelled `FakeGeminiClient`; live F05 run collected real evidence + diagnostics and ended `inconclusive: gemini_missing_key` |
+| Review/recovery state machine, hash-bound approval, perform/verify, reports (JSON) | pytest bypass tests; verification not yet run live end-to-end with a real diagnosis |
+| Evaluation: runner, scoring, operator host-ack flow, API, `scripts/evaluate.py` | scoring unit test; **no benchmark executed (needs key)** |
+| Frontend: all 13 page groups wired to live APIs (landing, auth, dashboard, incidents, investigation/results/review/recovery, service map, telemetry logs/metrics/traces, fault lab, reports, evaluation, settings/users, audit) | `tsc` clean, `vite build` ok, every page opened in a browser against the live stack with no console errors |
+| Docs: README, docs/*.md, CI workflow | written; CI not run on GitHub (no remote) |
 
-| Backend investigation engine: telemetry collectors (`app/telemetry/sources.py`), redaction, candidate building + correlation (`app/evidence/candidates.py`), DER (`app/evidence/der.py`), Gemini client/schema/prompts (`app/gemini/`), validation (`app/evidence/validation.py`), allowlisted diagnostics, multi-round orchestration (`app/investigation/engine.py`), persisted single worker + restart reconciliation | pytest (labelled `FakeGeminiClient`) + **live run against real ShopIQ fault F05**: 12+ real evidence items, 2 real diagnostics, run ended `inconclusive: gemini_missing_key` (correct, key not set) |
-| Review / recovery state machine, recommendation templates, approval hash binding, perform (approved-only), verification (health + DB probe + live checkouts), reports JSON export | pytest bypass tests (perform/verify/approve-with-stale-hash/viewer) |
-| Lab API (scenarios, status/history, inject, emergency reset, traffic) | live: F05 inject + 10 checkouts all failed + reset |
-| Evaluation runner/scoring/API (`app/evaluation/`) | scoring unit test only; **no live benchmark yet (needs Gemini key)** |
-| Backend Docker image + container in compose | container healthy, migrations ran, admin bootstrap login works |
+## Tests executed (latest)
+- `cd backend && uv run pytest -q` → **29 passed**
+- `cd frontend && npx vitest run` → **9 passed**; `npx tsc -p tsconfig.json --noEmit` → clean
+- `cd tests/e2e && npx playwright test` → **1 passed** (journey: login → healthy order → F05 → failed order → logs → incident → investigation → *inconclusive because no key* → report → healthy order). The "completed" branch (review → approve → perform → verify) is written but has **not run** because Gemini is not configured.
 
-## In progress / remaining (in order)
-0. **Add GEMINI_API_KEY to .env**, `docker compose up -d --build traceiq-backend`, run a live investigation and confirm structured output works with the chosen model (response_schema from Pydantic incl. maxItems constraints — untested against live API).
-5. CLI `scripts/evaluate.py` (host-side; can run F01/F04/F06 via docker compose) — not written yet.
-7. Frontend (React/Vite/Tailwind/Recharts/React Flow/TanStack Query) — all 13 page groups. Not started.
-8. Vitest, Playwright E2E, GitHub Actions CI, README + docs/*.md.
+## Next steps (in order)
+1. Put a real key in `.env` (`GEMINI_API_KEY=`), then `docker compose up -d --build traceiq-backend`.
+   Check *Settings → System status* says the model is reachable. If `gemini-2.5-flash` is unavailable to the key,
+   set `GEMINI_MODEL` to a structured-output model listed by the API.
+2. Run one live investigation (F05 then F01). If Gemini rejects the response schema (e.g. maxItems constraints from
+   Pydantic `max_length`), simplify `app/gemini/schemas.py` constraints and rely on post-validation.
+3. Re-run Playwright: the review/approve/verify branch should now execute.
+4. Write `backend/tests/test_live_gemini.py` marked `@pytest.mark.live`.
+5. Run `python3 scripts/evaluate.py`; put real numbers in README "Benchmark results".
+6. Exercise F01/F04/F06/F02/F07–F10 live once each; adjust DER thresholds only with documented reasons.
+7. P1: server-side PDF export (currently 501 + browser print), code-splitting the 500 kB bundle, screenshots in README.
+8. Push to GitHub and confirm CI is green.
 
-## Known issues
-- Gateway/orders/payment each build the same image separately (slower build, harmless).
-- Jaeger is in-memory (traces lost on restart); evidence snapshots in TraceIQ persist used excerpts.
-- `postgres-exporter` uses the restricted probe role; some pg_* metrics may be unavailable, `pg_up` works.
-
-## Tests executed
-- 2026-12-10 `backend: uv run pytest -q` → 10 passed (auth/RBAC/CSRF/session expiry/rate limit/admin).
-- 2026-12-10 `backend: uv run pytest -q` → **29 passed** (adds engine, DER, redaction, validation, Gemini failure kinds, missing telemetry, cancellation, restart reconciliation, review/recovery bypass, reports, scoring).
-- Manual: healthy checkout, idempotent replay, F03 fault + reset (see above).
-
-## Running stack right now
-`docker compose ps` — ShopIQ + observability services are up (started session 1). Stop with `docker compose stop`.
+## Known issues / limitations
+- Gemini integration is implemented against the documented SDK API but **untested against the live service**.
+- Jaeger is in-memory: traces vanish on restart (evidence snapshots in TraceIQ survive).
+- Jaeger `/api/dependencies` edges may be empty with the in-memory store; the map then shows "configured only".
+- DER thresholds/weights hand-set; one benchmark run per scenario → indicative only.
+- `postgres-exporter` uses the restricted probe role; only `pg_up` is relied on.
+- Single in-process worker; one evaluation at a time; evaluation incidents appear in the incident list (tagged `[benchmark …]`).
+- Frontend types are hand-maintained mirrors of Pydantic schemas (no codegen).
+- shadcn/ui components are hand-written in the shadcn pattern, not generated by the shadcn CLI.
+- Evaluation results directory mount may not be writable by the container user; JSON export via API always works.

@@ -8,5 +8,5 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: { alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) } },
   server: { port: 5173, proxy: { "/api": { target: process.env.VITE_API_PROXY ?? "http://localhost:8000", changeOrigin: false } } },
-  test: { environment: "jsdom", setupFiles: ["./tests/setup.ts"], include: ["tests/**/*.test.tsx", "tests/**/*.test.ts"], css: false },
+  test: { globals: true, environment: "jsdom", setupFiles: ["./tests/setup.ts"], include: ["tests/**/*.test.tsx", "tests/**/*.test.ts"], css: false },
 });
