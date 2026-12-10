@@ -9,7 +9,7 @@ os.environ.update({
     "BOOTSTRAP_ADMIN_EMAIL": "admin@example.org", "BOOTSTRAP_ADMIN_PASSWORD": "AdminPass123",
     "DEMO_USER_EMAIL": "eng@example.org", "DEMO_USER_PASSWORD": "EngineerPass123",
     "GEMINI_API_KEY": "", "LAB_TOKEN": "test-lab-token", "LOGIN_MAX_ATTEMPTS": "3",
-    "SHOPIQ_LOG_DIR": f"{_tmp}/logs", "PROMETHEUS_URL": "http://prometheus.invalid", "JAEGER_URL": "http://jaeger.invalid",
+    "SHOPIQ_LOG_DIR": f"{_tmp}/logs", "GROUND_TRUTH_FILE": os.path.join(os.path.dirname(__file__), "../../evaluation/ground-truth/ground-truth.json"), "FAULT_SCENARIOS_FILE": os.path.join(os.path.dirname(__file__), "../../fault-lab/scenarios/scenarios.json"), "PROMETHEUS_URL": "http://prometheus.invalid", "JAEGER_URL": "http://jaeger.invalid",
 })
 
 import pytest  # noqa: E402

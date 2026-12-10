@@ -249,6 +249,7 @@ class RecoveryAction(Base):
     version: Mapped[int] = mapped_column(Integer, default=1)
     recommendation_hash: Mapped[str] = mapped_column(String(64))
     component: Mapped[str] = mapped_column(String(40))
+    category: Mapped[str] = mapped_column(String(40))
     action: Mapped[str] = mapped_column(Text)
     reason: Mapped[str] = mapped_column(Text)
     expected_outcome: Mapped[str] = mapped_column(Text)

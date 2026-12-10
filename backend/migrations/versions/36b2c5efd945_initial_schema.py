@@ -1,19 +1,19 @@
 """initial schema
 
-Revision ID: b018d5c1f746
+Revision ID: 36b2c5efd945
 Revises: 
-Create Date: 2026-12-10 12:17:57.042933
+Create Date: 2026-12-10 12:25:39.354299
 
 """
 from typing import Sequence, Union
 
 from alembic import op
 import sqlalchemy as sa
-import app.models
+import app.models  # noqa: F401
 
 
 # revision identifiers, used by Alembic.
-revision: str = 'b018d5c1f746'
+revision: str = '36b2c5efd945'
 down_revision: Union[str, Sequence[str], None] = None
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
@@ -25,7 +25,7 @@ def upgrade() -> None:
     op.create_table('login_attempts',
     sa.Column('id', sa.Integer(), autoincrement=True, nullable=False),
     sa.Column('key', sa.String(length=300), nullable=False),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.PrimaryKeyConstraint('id')
     )
     with op.batch_alter_table('login_attempts', schema=None) as batch_op:
@@ -48,8 +48,8 @@ def upgrade() -> None:
     sa.Column('password_hash', sa.String(length=255), nullable=False),
     sa.Column('role', sa.String(length=16), nullable=False),
     sa.Column('is_active', sa.Boolean(), nullable=False),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
-    sa.Column('last_login_at', app.models.UTCDateTime(), nullable=True),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
+    sa.Column('last_login_at', app.models.UTCDateTime(timezone=True), nullable=True),
     sa.CheckConstraint("role in ('admin','engineer','viewer')", name='ck_user_role'),
     sa.PrimaryKeyConstraint('id')
     )
@@ -64,7 +64,7 @@ def upgrade() -> None:
     sa.Column('target_id', sa.String(length=64), nullable=True),
     sa.Column('details', sa.JSON(), nullable=False),
     sa.Column('ip', sa.String(length=64), nullable=True),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id')
     )
@@ -84,8 +84,8 @@ def upgrade() -> None:
     sa.Column('notes', sa.Text(), nullable=False),
     sa.Column('error', sa.Text(), nullable=True),
     sa.Column('created_by', sa.String(length=32), nullable=True),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
-    sa.Column('finished_at', app.models.UTCDateTime(), nullable=True),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
+    sa.Column('finished_at', app.models.UTCDateTime(timezone=True), nullable=True),
     sa.ForeignKeyConstraint(['created_by'], ['users.id'], ),
     sa.PrimaryKeyConstraint('id')
     )
@@ -96,14 +96,14 @@ def upgrade() -> None:
     sa.Column('description', sa.Text(), nullable=False),
     sa.Column('affected_service', sa.String(length=40), nullable=False),
     sa.Column('severity', sa.String(length=10), nullable=False),
-    sa.Column('window_start', app.models.UTCDateTime(), nullable=False),
-    sa.Column('window_end', app.models.UTCDateTime(), nullable=False),
+    sa.Column('window_start', app.models.UTCDateTime(timezone=True), nullable=False),
+    sa.Column('window_end', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.Column('observations', sa.Text(), nullable=False),
     sa.Column('status', sa.String(length=32), nullable=False),
     sa.Column('created_by', sa.String(length=32), nullable=False),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
-    sa.Column('updated_at', app.models.UTCDateTime(), nullable=False),
-    sa.Column('resolved_at', app.models.UTCDateTime(), nullable=True),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
+    sa.Column('updated_at', app.models.UTCDateTime(timezone=True), nullable=False),
+    sa.Column('resolved_at', app.models.UTCDateTime(timezone=True), nullable=True),
     sa.CheckConstraint("severity in ('sev1','sev2','sev3','sev4')", name='ck_incident_sev'),
     sa.ForeignKeyConstraint(['affected_service'], ['services.id'], ),
     sa.ForeignKeyConstraint(['created_by'], ['users.id'], ),
@@ -130,9 +130,9 @@ def upgrade() -> None:
     sa.Column('user_id', sa.String(length=32), nullable=False),
     sa.Column('token_hash', sa.String(length=64), nullable=False),
     sa.Column('csrf_token', sa.String(length=64), nullable=False),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
-    sa.Column('expires_at', app.models.UTCDateTime(), nullable=False),
-    sa.Column('revoked_at', app.models.UTCDateTime(), nullable=True),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
+    sa.Column('expires_at', app.models.UTCDateTime(timezone=True), nullable=False),
+    sa.Column('revoked_at', app.models.UTCDateTime(timezone=True), nullable=True),
     sa.ForeignKeyConstraint(['user_id'], ['users.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
@@ -160,7 +160,7 @@ def upgrade() -> None:
     sa.Column('output_tokens', sa.Integer(), nullable=False),
     sa.Column('estimated_cost_usd', sa.Float(), nullable=True),
     sa.Column('error', sa.Text(), nullable=True),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['evaluation_run_id'], ['evaluation_runs.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
@@ -173,7 +173,7 @@ def upgrade() -> None:
     sa.Column('title', sa.String(length=200), nullable=False),
     sa.Column('outcome', sa.String(length=32), nullable=False),
     sa.Column('content', sa.JSON(), nullable=False),
-    sa.Column('generated_at', app.models.UTCDateTime(), nullable=False),
+    sa.Column('generated_at', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('incident_id')
@@ -201,9 +201,9 @@ def upgrade() -> None:
     sa.Column('error', sa.Text(), nullable=True),
     sa.Column('snapshot_id', sa.String(length=32), nullable=True),
     sa.Column('created_by', sa.String(length=32), nullable=True),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
-    sa.Column('started_at', app.models.UTCDateTime(), nullable=True),
-    sa.Column('finished_at', app.models.UTCDateTime(), nullable=True),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
+    sa.Column('started_at', app.models.UTCDateTime(timezone=True), nullable=True),
+    sa.Column('finished_at', app.models.UTCDateTime(timezone=True), nullable=True),
     sa.ForeignKeyConstraint(['created_by'], ['users.id'], ),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
@@ -216,7 +216,7 @@ def upgrade() -> None:
     sa.Column('id', sa.String(length=32), nullable=False),
     sa.Column('incident_id', sa.String(length=32), nullable=True),
     sa.Column('content', sa.JSON(), nullable=False),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ondelete='SET NULL'),
     sa.PrimaryKeyConstraint('id')
     )
@@ -230,7 +230,7 @@ def upgrade() -> None:
     sa.Column('result', sa.JSON(), nullable=False),
     sa.Column('duration_ms', sa.Float(), nullable=False),
     sa.Column('evidence_code', sa.String(length=8), nullable=True),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['run_id'], ['investigation_runs.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id')
     )
@@ -244,7 +244,7 @@ def upgrade() -> None:
     sa.Column('type', sa.String(length=16), nullable=False),
     sa.Column('source', sa.String(length=40), nullable=False),
     sa.Column('service', sa.String(length=40), nullable=True),
-    sa.Column('timestamp', app.models.UTCDateTime(), nullable=True),
+    sa.Column('timestamp', app.models.UTCDateTime(timezone=True), nullable=True),
     sa.Column('trace_id', sa.String(length=64), nullable=True),
     sa.Column('request_id', sa.String(length=64), nullable=True),
     sa.Column('summary', sa.Text(), nullable=False),
@@ -253,7 +253,7 @@ def upgrade() -> None:
     sa.Column('der_factors', sa.JSON(), nullable=False),
     sa.Column('round', sa.Integer(), nullable=False),
     sa.Column('sha256', sa.String(length=64), nullable=False),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['run_id'], ['investigation_runs.id'], ondelete='CASCADE'),
     sa.PrimaryKeyConstraint('id'),
     sa.UniqueConstraint('run_id', 'code')
@@ -307,7 +307,7 @@ def upgrade() -> None:
     sa.Column('corrected_category', sa.String(length=40), nullable=True),
     sa.Column('comment', sa.Text(), nullable=False),
     sa.Column('user_id', sa.String(length=32), nullable=False),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['hypothesis_id'], ['hypotheses.id'], ),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['run_id'], ['investigation_runs.id'], ondelete='CASCADE'),
@@ -325,6 +325,7 @@ def upgrade() -> None:
     sa.Column('version', sa.Integer(), nullable=False),
     sa.Column('recommendation_hash', sa.String(length=64), nullable=False),
     sa.Column('component', sa.String(length=40), nullable=False),
+    sa.Column('category', sa.String(length=40), nullable=False),
     sa.Column('action', sa.Text(), nullable=False),
     sa.Column('reason', sa.Text(), nullable=False),
     sa.Column('expected_outcome', sa.Text(), nullable=False),
@@ -333,13 +334,13 @@ def upgrade() -> None:
     sa.Column('supporting_evidence', sa.JSON(), nullable=False),
     sa.Column('status', sa.String(length=24), nullable=False),
     sa.Column('decided_by', sa.String(length=32), nullable=True),
-    sa.Column('decided_at', app.models.UTCDateTime(), nullable=True),
+    sa.Column('decided_at', app.models.UTCDateTime(timezone=True), nullable=True),
     sa.Column('approved_hash', sa.String(length=64), nullable=True),
     sa.Column('decision_comment', sa.Text(), nullable=False),
     sa.Column('verification', sa.JSON(), nullable=True),
     sa.Column('verified_by', sa.String(length=32), nullable=True),
-    sa.Column('verified_at', app.models.UTCDateTime(), nullable=True),
-    sa.Column('created_at', app.models.UTCDateTime(), nullable=False),
+    sa.Column('verified_at', app.models.UTCDateTime(timezone=True), nullable=True),
+    sa.Column('created_at', app.models.UTCDateTime(timezone=True), nullable=False),
     sa.ForeignKeyConstraint(['decided_by'], ['users.id'], ),
     sa.ForeignKeyConstraint(['incident_id'], ['incidents.id'], ondelete='CASCADE'),
     sa.ForeignKeyConstraint(['review_id'], ['reviews.id'], ),
