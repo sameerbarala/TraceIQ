@@ -13,6 +13,7 @@ from typing import Protocol
 from pydantic import BaseModel, ValidationError
 
 from app.core.config import get_settings
+from app.telemetry.redaction import redact_text
 
 log = logging.getLogger("traceiq.gemini")
 
@@ -48,7 +49,7 @@ def _classify(exc: Exception) -> GeminiError:
         return GeminiError("timeout", "Gemini request timed out", retryable=True)
     if isinstance(exc, errors.APIError):
         code = getattr(exc, "code", None)
-        msg = (getattr(exc, "message", None) or str(exc))[:300]
+        msg = redact_text(getattr(exc, "message", None) or str(exc))[:300]
         if code in (401, 403) or "API key not valid" in msg or "API_KEY_INVALID" in msg:
             return GeminiError("auth", f"Gemini rejected the API key ({code})")
         if code == 429 and "PerDay" in f"{getattr(exc, 'details', '')}{exc}":
@@ -64,7 +65,7 @@ def _classify(exc: Exception) -> GeminiError:
     name = type(exc).__name__
     if "Connect" in name or "Network" in name or "Timeout" in name:
         return GeminiError("network", f"Network error contacting Gemini: {name}", retryable=True)
-    return GeminiError("unexpected", f"{name}: {str(exc)[:200]}")
+    return GeminiError("unexpected", f"{name}: {redact_text(str(exc))[:200]}")
 
 
 _LIMITS = {"maxLength": "at most {} characters", "maxItems": "at most {} items", "minimum": "minimum {}", "maximum": "maximum {}"}
@@ -118,7 +119,9 @@ class GeminiClient:
                 except json.JSONDecodeError as e:
                     raise GeminiError("malformed_json", f"Gemini output was not valid JSON: {e}", retryable=True) from e
                 except ValidationError as e:
-                    raise GeminiError("schema_validation", f"Gemini output failed schema validation: {e.errors()[:3]}",
+                    issues = ", ".join(".".join(map(str, issue["loc"])) + " (" + issue["type"] + ")"
+                                       for issue in e.errors(include_input=False, include_context=False)[:3])
+                    raise GeminiError("schema_validation", f"Gemini output failed schema validation: {issues}",
                                       retryable=True) from e
                 return GeminiResult(parsed, text, self.model, in_tok, out_tok, attempts,
                                     round((time.perf_counter() - t0) * 1000, 1))

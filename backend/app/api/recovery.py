@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends
@@ -15,6 +16,7 @@ from app.models import Incident, RecoveryAction, User
 from app.recovery import service
 from app.recovery.verification import verify_system
 
+log = logging.getLogger(__name__)
 router = APIRouter(prefix="/api", tags=["review & recovery"])
 
 
@@ -86,18 +88,31 @@ async def verify(recovery_id: str, user: User = Depends(require("recovery.decide
     inc = db.get(Incident, ra.incident_id)
     if ra.status not in ("approved", "verification_failed") or inc.status not in ("recovery_approved", "recovery_unsuccessful"):
         raise AppError(409, "invalid_transition", f"Verification requires an approved recovery (action '{ra.status}', incident '{inc.status}')")
+    if ra.approved_hash != ra.recommendation_hash:
+        raise AppError(403, "not_approved", "Verification requires approval of this recommendation")
+    previous = ra.verification or {}
+    attempts = previous.get("attempts", [previous] if previous else [])
     service.transition(inc, "verification_pending")
     ra.status = "verification_pending"
     db.commit()
-    result = await verify_system()
-    ra = db.get(RecoveryAction, recovery_id)
-    inc = db.get(Incident, ra.incident_id)
-    ra.verification, ra.verified_by, ra.verified_at = result, user.id, datetime.now(timezone.utc)
+    started = datetime.now(timezone.utc)
+    try:
+        result = await verify_system(category=ra.category)
+    except Exception:
+        log.exception("Recovery verification checks could not finish for action %s", ra.id)
+        result = {"passed": False, "checks": {"verification_checks_completed": False},
+                  "test_traffic": None, "started_at": started.isoformat(),
+                  "finished_at": datetime.now(timezone.utc).isoformat()}
+    attempt = {**result, "verified_by": user.id}
+    ra.verification = {**result, "attempts": [*attempts, attempt]}
+    ra.verified_by, ra.verified_at = user.id, datetime.now(timezone.utc)
     ra.status = "verified" if result["passed"] else "verification_failed"
     service.transition(inc, "resolved" if result["passed"] else "recovery_unsuccessful")
     audit(db, user.id, "recovery.verified", "recovery_action", ra.id, {"passed": result["passed"], "checks": result["checks"]})
-    db.commit()
     if result["passed"]:
         from app.reports.service import generate_report
-        generate_report(db, inc)
+        db.flush()
+        generate_report(db, inc)  # commits resolution, audit and report together
+    else:
+        db.commit()
     return {"recovery": service.recovery_out(ra), "verification": result, "incident_status": inc.status}

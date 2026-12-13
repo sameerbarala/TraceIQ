@@ -1,6 +1,25 @@
 # IMPLEMENTATION_STATUS.md
 
-Last updated: 2026-12-10 (session 4: visual redesign). Read `CLAUDE.md` first. Git history has one commit per work unit.
+Last updated: 2026-12-13 (Round 2 emergency stabilization). Read `CLAUDE.md` first.
+
+## Dashboard frontend restoration (13 December 2026)
+
+- Restored the TraceIQ frontend from `3d77b14` to match the supplied dashboard screenshots. Verified the deployed dashboard at port 5173, including the service health card, Prometheus checkout chart, service map, and latest diagnosis. Nine Vitest tests and the TypeScript check passed.
+
+## Final Round 2 verification (13 December 2026)
+
+- GO for the F05 demo. All four demo components were healthy and a browser checkout paid. Fault scenarios stayed in isolated QA.
+- Fresh Gemini cases confirmed Payment application error (supported), Order unavailable (partially supported), and Payment latency (partially supported). All recovered after explicit restoration and retained reports, failed attempts, and audit events.
+- Final checks passed: 62 Pytest, 9 Vitest, 3 Playwright, TypeScript, the production build, and browser page smokes. One standalone live test was deselected. The Gemini settings probe succeeded.
+- Verified the interrupted benchmark remains readable and exportable. The completed historical comparison is documented in the repository. No benchmark was started. See [ROUND2_FINAL_STATUS.md](ROUND2_FINAL_STATUS.md).
+
+## Round 2 emergency stabilization (13 December 2026)
+
+- Added operation-specific evidence validation, correlated multi-hop citations, and explicit missing vs. existing references. Kept health probes separate from business-operation evidence.
+- Aligned the dashboard checkout count, error ratio, and chart with observed gateway request logs. The dashboard distinguishes probe reachability and business-operation degradation.
+- Recovery verifies five fresh paid checkouts and checks their latency for latency incidents. Failed verification attempts are retained alongside the resolution report and audit history.
+- Verified in an isolated Compose project: F05 supported, F06 and F07 partially supported with the expected leading component. All three failed verification under fault and resolved after restoration. The Playwright F05 journey verified a separate approval and explicit in-app recovery.
+- Latest checks: 62 backend tests, 9 frontend tests, TypeScript, production and Compose builds, and 3 Playwright tests passed. The live unit test was deselected and the benchmark was not rerun. See [ROUND2_FINAL_STATUS.md](ROUND2_FINAL_STATUS.md).
 
 ## Environment (verified)
 - macOS, host Python 3.13 via `uv`, Node 24.15, Docker 29.8 (Docker Desktop), git.

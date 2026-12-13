@@ -62,17 +62,35 @@ def score(cands: list[dict], affected: str, onset: datetime, window_s: float) ->
 def select(cands: list[dict], k: int) -> list[dict]:
     """Greedy top-k with a diversity penalty and per-(type,service) cap; keeps ≥1 normal-behaviour item per service
     when available so contradictions are not filtered out."""
+    if k <= 0:
+        return []
     pool = sorted(cands, key=lambda c: c["der_score"], reverse=True)
     chosen: list[dict] = []
     groups: Counter = Counter()
     # reserve contradiction slots
     seen_normal = set()
     for c in pool:
-        if c["polarity"] == "normal" and c["service"] not in seen_normal and len(seen_normal) < 4:
+        if c["polarity"] == "normal" and c["service"] not in seen_normal and len(seen_normal) < min(4, max(1, k // 3)):
             seen_normal.add(c["service"])
             c["der_factors"]["reserved_contradiction"] = True
             chosen.append(c)
             groups[(c["type"], c["service"])] += 1
+    # Reserve a small number of service-local errors before repetitive caller observations fill the budget.
+    local_services = set()
+    for c in pool:
+        if len(chosen) >= k or len(local_services) >= 4:
+            break
+        sample = c.get("content", {}).get("sample", {})
+        event = sample.get("event")
+        service = c.get("service")
+        if (c["type"] == "log" and c["polarity"] == "abnormal" and service in SERVICE_IDS
+                and service not in local_services and not sample.get("target")
+                and event not in (None, "http_request", "checkout_failed", "upstream_error", "upstream_timeout",
+                                  "upstream_unreachable")):
+            chosen.append(c)
+            groups[(c["type"], service)] += 1
+            local_services.add(service)
+            c["der_factors"]["reserved_local_error"] = True
     remaining = [c for c in pool if c not in chosen]
     while remaining and len(chosen) < k:
         best = max(remaining, key=lambda c: c["der_score"] - DIVERSITY_PENALTY * groups[(c["type"], c["service"])])

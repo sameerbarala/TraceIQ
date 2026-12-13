@@ -1,10 +1,11 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, model_validator
 
+from app.investigation.diagnostics import finding
 from app.schemas.common import ORM
 
 
@@ -24,8 +25,13 @@ class IncidentIn(BaseModel):
     def _window(self):
         if self.relative_minutes is None and (self.window_start is None or self.window_end is None):
             raise ValueError("provide window_start and window_end, or relative_minutes")
-        if self.window_start and self.window_end and self.window_start >= self.window_end:
-            raise ValueError("window_start must be before window_end")
+        if self.window_start and self.window_end:
+            if self.window_start.tzinfo is None:
+                self.window_start = self.window_start.replace(tzinfo=timezone.utc)
+            if self.window_end.tzinfo is None:
+                self.window_end = self.window_end.replace(tzinfo=timezone.utc)
+            if self.window_start >= self.window_end:
+                raise ValueError("window_start must be before window_end")
         return self
 
 
@@ -124,3 +130,8 @@ class DiagnosticOut(ORM):
     duration_ms: float
     evidence_code: str | None
     created_at: datetime
+
+    @computed_field
+    @property
+    def finding(self) -> str:
+        return finding(self.status, self.result)

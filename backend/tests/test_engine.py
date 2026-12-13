@@ -1,4 +1,5 @@
 import asyncio
+from datetime import timedelta
 
 import pytest
 
@@ -55,7 +56,8 @@ def test_der_prefers_deepest_failing_dependency_and_keeps_contradictions():
 
 
 def test_validation_flags_invalid_and_missing_references():
-    ev = [{"code": "E001", "type": "log", "service": "payment-service", "timestamp": fakes.now(), "polarity": "abnormal", "severity": 1},
+    ev = [{"code": "E001", "type": "log", "service": "payment-service", "timestamp": fakes.now(), "polarity": "abnormal", "severity": 1,
+           "content": {"sample": {"event": "db_error"}}},
           {"code": "E002", "type": "health", "service": "postgresql", "timestamp": fakes.now(), "polarity": "normal", "severity": 0.1}]
     w = (fakes.now() - __import__("datetime").timedelta(minutes=10), fakes.now())
     h = fakes.hypothesis(sup=["E001", "E999"])
@@ -240,3 +242,91 @@ def test_scoring_against_ground_truth():
                   {"a": {"service": "payment-service", "polarity": "abnormal"}})
     assert s == {"top1_correct": False, "top3_correct": True, "evidence_refs_total": 2, "evidence_refs_valid": 1,
                  "evidence_relevant": 1}
+
+
+def test_checkout_evidence_needs_same_operation_identifiers_and_time():
+    at = fakes.now()
+    window = (at - timedelta(minutes=5), at + timedelta(seconds=5))
+    payment = {"code": "E004", "type": "log", "service": "payment-service", "timestamp": at, "trace_id": "abc",
+               "request_id": "checkout-1", "polarity": "abnormal", "severity": 1,
+               "content": {"sample": {"event": "payment_internal_error"}}}
+    gateway = {**payment, "code": "E001", "service": "api-gateway", "timestamp": at + timedelta(milliseconds=50),
+               "content": {"sample": {"event": "http_request", "method": "POST", "path": "/api/checkout"}}}
+    health = {"code": "E035", "type": "health", "service": "payment-service", "timestamp": at,
+              "polarity": "normal", "severity": 0.1, "content": {"http_status": 200}}
+    h = fakes.hypothesis(component="payment-service", category="application_error", sup=["E001", "e004"], con=["E035"])
+    result = validate(h, [gateway, payment, health], window)
+    assert result["status"] == "supported"
+    assert [r["classification"] for r in result["supporting"]] == ["indirect_propagation", "direct"]
+    assert result["contradicting"][0]["classification"] == "not_a_contradiction"
+    assert not result["ignored_contradictions"]
+    assert not validate({**h, "contradictory_evidence_ids": []}, [gateway, payment, health], window)["ignored_contradictions"]
+    for unrelated in (
+        {**gateway, "trace_id": "different", "request_id": "different"},
+        {**gateway, "content": {"sample": {"event": "http_request", "method": "GET", "path": "/api/products"}}},
+        {**gateway, "timestamp": at - timedelta(minutes=2)},
+        {**gateway, "timestamp": window[1] + timedelta(seconds=1)},
+    ):
+        result = validate({**h, "supporting_evidence_ids": ["E001", "E004", "E999"]}, [unrelated, payment, health], window)
+        assert result["status"] == "partially_supported"
+        assert result["relevance_review_references"] == ["E001"]
+        assert result["missing_references"] == ["E999"]
+
+
+@pytest.mark.parametrize("category", ["authentication_failure", "latency", "resource_exhaustion"])
+def test_database_probe_does_not_clear_operation_specific_failures(category):
+    at = fakes.now()
+    window = (at - timedelta(minutes=1), at + timedelta(seconds=1))
+    failure = {"code": "E001", "type": "metric", "service": "postgresql", "timestamp": at,
+               "polarity": "abnormal", "severity": 1, "content": {}}
+    probe = {**failure, "code": "E002", "type": "diagnostic", "polarity": "normal",
+             "content": {"tool": "check_database_availability", "result": {"status": "reachable"}}}
+    h = fakes.hypothesis(category=category, sup=["E001"], con=["E002"])
+    assert validate(h, [failure, probe], window)["contradicting"][0]["classification"] == "not_a_contradiction"
+    assert validate({**h, "cause_category": "unavailable"}, [failure, probe], window)["contradicting"][0]["classification"] == "current_observation"
+    probe["timestamp"] = window[1] + timedelta(seconds=1)
+    assert validate({**h, "cause_category": "unavailable"}, [failure, probe], window)["contradicting"][0]["classification"] == "not_a_contradiction"
+
+
+def test_matching_success_is_a_contradiction_even_when_mislabelled_as_support():
+    at = fakes.now()
+    window = (at - timedelta(minutes=1), at + timedelta(seconds=1))
+    failure = {"code": "E001", "type": "log", "service": "payment-service", "timestamp": at,
+               "polarity": "abnormal", "severity": 1}
+    success = {**failure, "code": "E002", "polarity": "normal",
+               "content": {"sample": {"event": "http_request", "method": "POST", "path": "/payments",
+                                      "status_code": 200, "duration_ms": 80}}}
+    for category in ("application_error", "latency", "authentication_failure", "resource_exhaustion"):
+        h = fakes.hypothesis(component="payment-service", category=category, sup=["E001", "E002"])
+        assert validate(h, [failure, success], window)["ignored_contradictions"] == ["E002"]
+
+
+def test_trace_distinguishes_dependency_wait_from_time_outside_child_spans():
+    from app.evidence.candidates import trace_candidates
+
+    trace = {"trace_id": "test", "start": fakes.now().isoformat(), "duration_ms": 3100, "error": False,
+             "span_count": 3, "services": ["api-gateway", "payment-service"]}
+    spans = [
+        ("gateway", None, "api-gateway", "server", 100_000, 3100),
+        ("request", "gateway", "api-gateway", "client", 150_000, 3000),
+        ("payment", "request", "payment-service", "server", 155_000, 2900),
+    ]
+    trace["spans"] = [{"span_id": key, "parent_id": parent, "service": service, "span_kind": kind,
+                       "start_us": start_us, "duration_ms": duration, "operation": "checkout",
+                       "error": False, "events": []} for key, parent, service, kind, start_us, duration in spans]
+    evidence = trace_candidates([trace])[0]
+    assert evidence["service"] == "payment-service"
+    gateway = evidence["content"]["span_timing"][0]
+    assert gateway["observed_child_ms"] == 3000
+    assert gateway["outside_child_spans_ms"] == 100
+
+
+def test_rolling_metric_cannot_pull_failure_into_the_selected_window():
+    from app.evidence.candidates import metric_candidates
+
+    start = fakes.now()
+    ts = start.timestamp()
+    candidates = metric_candidates({"error_rate": [{"labels": {"service": "api-gateway"},
+        "values": [(ts - 1, 1.0), (ts + 10, 1.0), (ts + 26, 0.0)]}]}, start)
+    assert candidates[0]["polarity"] == "normal"
+    assert candidates[0]["content"]["window_max"] == 0

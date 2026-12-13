@@ -28,6 +28,7 @@ def service_defs() -> list[dict]:
 CONFIGURED_EDGES = [("api-gateway", "order-service"), ("order-service", "payment-service"),
                     ("order-service", "postgresql"), ("payment-service", "postgresql")]
 SERVICE_IDS = [d["id"] for d in service_defs()]
+CHECKOUT_LATENCY_LIMIT_MS = 1500
 
 
 def sync_registry(db: Session) -> None:

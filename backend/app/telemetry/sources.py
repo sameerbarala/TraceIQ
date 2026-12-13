@@ -123,15 +123,18 @@ async def prom_range(client: httpx.AsyncClient, query: str, start: datetime, end
 
 
 # Instrumented ShopIQ metrics (see shopiq/common/shopiq_common.py). `service` label = component id.
+METRIC_WINDOW_SECONDS = 25
+_REQUEST_RATE = f'sum by (service) (rate(shopiq_http_requests_total[{METRIC_WINDOW_SECONDS}s]))'
+_FAILURE_RATE = f'sum by (service) (rate(shopiq_http_requests_total{{status=~"5.."}}[{METRIC_WINDOW_SECONDS}s]))'
 METRIC_QUERIES: dict[str, str] = {
-    "request_rate": 'sum by (service) (rate(shopiq_http_requests_total[1m]))',
-    "error_rate": 'sum by (service) (rate(shopiq_http_requests_total{status=~"5.."}[1m])) / '
-                  'clamp_min(sum by (service) (rate(shopiq_http_requests_total[1m])), 1e-9)',
-    "p50_latency_s": 'histogram_quantile(0.5, sum by (service, le) (rate(shopiq_http_request_duration_seconds_bucket[1m])))',
-    "p95_latency_s": 'histogram_quantile(0.95, sum by (service, le) (rate(shopiq_http_request_duration_seconds_bucket[1m])))',
-    "db_error_rate": 'sum by (service, kind) (rate(shopiq_db_errors_total[1m]))',
-    "db_p95_latency_s": 'histogram_quantile(0.95, sum by (service, le) (rate(shopiq_db_query_duration_seconds_bucket[1m])))',
-    "downstream_error_rate": 'sum by (service, target, kind) (rate(shopiq_downstream_errors_total[1m]))',
+    "request_rate": _REQUEST_RATE,
+    "error_rate": (f'(({_FAILURE_RATE} or on(service) (0 * {_REQUEST_RATE})) / {_REQUEST_RATE})'
+                   f' and on(service) ({_REQUEST_RATE} > 0)'),
+    "p50_latency_s": 'histogram_quantile(0.5, sum by (service, le) (rate(shopiq_http_request_duration_seconds_bucket[25s])))',
+    "p95_latency_s": 'histogram_quantile(0.95, sum by (service, le) (rate(shopiq_http_request_duration_seconds_bucket[25s])))',
+    "db_error_rate": 'sum by (service, kind) (rate(shopiq_db_errors_total[25s]))',
+    "db_p95_latency_s": 'histogram_quantile(0.95, sum by (service, le) (rate(shopiq_db_query_duration_seconds_bucket[25s])))',
+    "downstream_error_rate": 'sum by (service, target, kind) (rate(shopiq_downstream_errors_total[25s]))',
     "up": 'up',
     "pg_up": 'pg_up',
 }
@@ -178,7 +181,7 @@ def normalise_trace(t: dict) -> dict:
             events.append({k: str(v)[:400] for k, v in fields.items() if k in ("event", "exception.type", "exception.message")})
         spans.append({
             "span_id": s["spanID"], "parent_id": parent, "service": procs.get(s.get("processID")),
-            "operation": s.get("operationName"), "start_us": s.get("startTime"), "duration_ms": s.get("duration", 0) / 1000,
+            "operation": s.get("operationName"), "span_kind": tags.get("span.kind"), "start_us": s.get("startTime"), "duration_ms": s.get("duration", 0) / 1000,
             "error": bool(tags.get("error")) or str(tags.get("otel.status_code", "")).upper() == "ERROR"
                      or int(tags.get("http.status_code") or tags.get("http.response.status_code") or 0) >= 500,
             "status_code": tags.get("http.status_code") or tags.get("http.response.status_code"),

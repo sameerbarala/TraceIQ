@@ -129,3 +129,37 @@ async def test_benchmark_telemetry_starts_after_previous_fault_has_aged_out(clie
     with pytest.raises(Stop):
         await runner.run_scenario("e" * 32, "F05", ["traceiq"], None, None)
     assert seen["first_read"] - seen["reset"] > timedelta(seconds=60)
+
+
+@pytest.mark.parametrize("failure,expected", [
+    (503, "server_error"), (429, "rate_limited"), ("malformed", "malformed_json"), ("timeout", "timeout"),
+])
+async def test_generation_failures_have_bounded_retries(monkeypatch, failure, expected):
+    """Exercise the real Gemini wrapper with a deterministic SDK test double."""
+    from asyncio import TimeoutError
+
+    from app.gemini.schemas import InvestigationOut
+
+    calls, delays = [], []
+
+    async def generate_content(**kwargs):
+        calls.append(kwargs["model"])
+        if failure == "timeout":
+            raise TimeoutError
+        if failure == "malformed":
+            return SimpleNamespace(text="{bad json", usage_metadata=None)
+        error = errors.ServerError if failure == 503 else errors.ClientError
+        raise error(failure, {"error": {"code": failure, "message": "test double failure"}})
+
+    async def backoff(delay):
+        delays.append(delay)
+
+    monkeypatch.setattr(gc.asyncio, "sleep", backoff)
+    client = gc.GeminiClient.__new__(gc.GeminiClient)
+    client._client = SimpleNamespace(aio=SimpleNamespace(models=SimpleNamespace(generate_content=generate_content)))
+    client.model, client.timeout, client.max_retries = "test-double", 0.2, 2
+    with pytest.raises(gc.GeminiError) as err:
+        await client.generate("system", "test prompt", InvestigationOut)
+    assert err.value.kind == expected
+    assert err.value.usage == (0, 0, 3)
+    assert calls == ["test-double"] * 3 and len(delays) == 2

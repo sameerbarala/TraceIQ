@@ -127,3 +127,22 @@ async def run_tool(tool: str, target: str) -> tuple[str, dict, float]:
     if len(text) > MAX_RESULT_CHARS:
         res = {"truncated": True, "preview": text[:MAX_RESULT_CHARS]}
     return status, res, round((time.perf_counter() - t0) * 1000, 1)
+
+
+def finding(execution: str, result: dict) -> str:
+    """Describe what the check observed, separately from whether it ran."""
+    if execution != "ok":
+        return "inconclusive"
+    state = result.get("status")
+    if state in {"unavailable", "unreachable", "degraded", "auth_failed"}:
+        return "attention"
+    if state in {"healthy", "reachable", "ok"}:
+        return "normal"
+    observed = [finding(execution, check) for check in result.get("dependencies", {}).values()]
+    if "target_health" in result:
+        observed.append(finding(execution, result["target_health"]))
+    if "attention" in observed or (result.get("count") or 0) > 0:
+        return "attention"
+    if observed and all(item == "normal" for item in observed):
+        return "normal"
+    return "inconclusive"

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from math import isfinite
 
 import httpx
 from fastapi import APIRouter, Depends, Query
@@ -30,11 +31,13 @@ def _window(minutes: int, start: datetime | None, end: datetime | None) -> tuple
     return (start or end - timedelta(minutes=minutes)), end
 
 
-# Server errors counted over the last 2 minutes, so one failed request keeps the service red long enough to be seen.
-# A 5xx series that did not exist 2 minutes ago (first error since a restart) counts in full, which rate() would miss.
-_5XX = 'shopiq_http_requests_total{status=~"5.."}'
-RECENT_ERRORS = (f"clamp_min(sum by (service) ({_5XX}) - sum by (service) ({_5XX} offset 2m), 0)"
-                 f" or sum by (service) ({_5XX})")
+CHECKOUT_GRAPH_SECONDS = 600
+CHECKOUT_BUCKET_SECONDS = 5
+
+
+def _failed_requests(records: list[dict]) -> set[str]:
+    return {r["service"] for r in records if r.get("event") == "http_request"
+            and isinstance(r.get("status_code"), int) and r["status_code"] >= 500}
 
 
 async def _instant() -> tuple[dict, str | None]:
@@ -50,13 +53,8 @@ async def _instant() -> tuple[dict, str | None]:
                         v = float(r["value"][1])
                     except ValueError:
                         continue
-                    if v == v:  # drop NaN
+                    if isfinite(v):
                         out.setdefault(name, {})[svc] = v
-            for r in await sources.prom_query(c, RECENT_ERRORS):
-                try:
-                    out.setdefault("recent_errors", {})[r["metric"].get("service")] = float(r["value"][1])
-                except ValueError:
-                    continue
         return out, None
     except Exception as exc:  # noqa: BLE001
         return out, f"Prometheus unavailable: {type(exc).__name__}"
@@ -65,6 +63,9 @@ async def _instant() -> tuple[dict, str | None]:
 async def service_status() -> list[dict]:
     health = await sources.check_health(service_defs())
     inst, err = await _instant()
+    checked_at = datetime.now(timezone.utc)
+    recent, log_status = sources.read_logs(checked_at - timedelta(seconds=sources.METRIC_WINDOW_SECONDS), checked_at)
+    recent_failures = _failed_requests(recent)
     out = []
     for d in service_defs():
         sid = d["id"]
@@ -74,11 +75,13 @@ async def service_status() -> list[dict]:
             status = "healthy" if up == 1 else "unavailable" if up == 0 else "unknown"
         else:
             status = h["status"]
-            # any failed request in the last 2 minutes marks the service degraded (no 5% allowance)
-            if status == "healthy" and ((inst.get("error_rate", {}).get(sid) or 0) > 0 or (inst.get("recent_errors", {}).get(sid) or 0) > 0):
+            # any failed request in the last 25 seconds marks the service degraded (no 5% allowance)
+            if status == "healthy" and (sid in recent_failures
+                                        or (log_status.status in {"error", "unavailable"}
+                                            and (inst.get("error_rate", {}).get(sid) or 0) > 0)):
                 status = "degraded"
         out.append({"id": sid, "name": d["display_name"], "kind": d["kind"], "status": status, "health": h,
-                    "scrape_up": up, "request_rate": inst.get("request_rate", {}).get(sid),
+                    "scrape_up": up, "recent_operation_error": sid in recent_failures, "request_rate": inst.get("request_rate", {}).get(sid),
                     "error_rate": inst.get("error_rate", {}).get(sid), "p50_latency_s": inst.get("p50_latency_s", {}).get(sid),
                     "p95_latency_s": inst.get("p95_latency_s", {}).get(sid), "metrics_error": err})
     return out
@@ -184,7 +187,9 @@ async def dashboard(minutes: int = Query(60, ge=5, le=1440), start: datetime | N
         "series": series, "series_error": series_err,
         "freshness": {"logs": {"status": log_status.status, "latest": log_status.latest},
                       "traces": {"status": trace_status.status, "detail": trace_status.detail},
-                      "metrics": {"status": "unavailable" if series_err else "ok"}},
+                      "metrics": {"status": ("unavailable" if series_err else
+                                             "ok" if any(row["points"] for rows in series.values() for row in rows)
+                                             else "empty")}},
         "edges": [{"source": a, "target": b} for a, b in CONFIGURED_EDGES],
     }
 
@@ -238,6 +243,52 @@ def summarize_checkouts(recs: list[dict], limit: int) -> list[dict]:
                      "status_code": code, "duration_ms": req.get("duration_ms")})
     rows.sort(key=lambda r: r["at"], reverse=True)
     return rows[:limit]
+
+
+def checkout_traffic(records: list[dict], source: sources.SourceStatus, end: datetime) -> dict:
+    """Count completed gateway POSTs from one telemetry source and one clock."""
+    totals: dict[int, list[int]] = {}
+    current_total = current_failed = 0
+    recent_start = end - timedelta(seconds=sources.METRIC_WINDOW_SECONDS)
+    for row in records:
+        code = row.get("status_code")
+        if not (row.get("event") == "http_request" and row.get("method") == "POST"
+                and row.get("path") == "/api/checkout" and isinstance(code, int)):
+            continue
+        at = row["_ts"]
+        bucket = int(at.timestamp()) // CHECKOUT_BUCKET_SECONDS * CHECKOUT_BUCKET_SECONDS
+        failed = int(code >= 500)
+        counts = totals.setdefault(bucket, [0, 0])
+        counts[0] += 1
+        counts[1] += failed
+        if at >= recent_start:
+            current_total += 1
+            current_failed += failed
+    points = []
+    if totals:
+        last_completed = int(end.timestamp()) // CHECKOUT_BUCKET_SECONDS * CHECKOUT_BUCKET_SECONDS
+        for bucket in range(min(totals), last_completed, CHECKOUT_BUCKET_SECONDS):
+            total, failed = totals.get(bucket, (0, 0))
+            points.append({"t": bucket + CHECKOUT_BUCKET_SECONDS,
+                           "total": total / CHECKOUT_BUCKET_SECONDS, "failed": failed / CHECKOUT_BUCKET_SECONDS})
+    if source.status in {"unavailable", "error"}:
+        status = "missing"
+    elif source.status != "ok":
+        status = "stale" if source.latest else "missing"
+    elif not current_total:
+        status = "no_traffic"
+    else:
+        status = "failures" if current_failed else "zero_failures"
+    return {"status": status, "window_seconds": sources.METRIC_WINDOW_SECONDS, "chart_minutes": CHECKOUT_GRAPH_SECONDS // 60,
+            "current_total": current_total, "current_failed": current_failed, "points": points, "source": source.dict()}
+
+
+@router.get("/telemetry/checkout-traffic")
+def live_checkout_traffic(_: User = Depends(require("view"))):
+    end = datetime.now(timezone.utc)
+    rows, status = sources.read_logs(end - timedelta(seconds=CHECKOUT_GRAPH_SECONDS), end,
+                                     services={"api-gateway"}, limit=20_000)
+    return checkout_traffic(rows, status, end)
 
 
 @router.get("/telemetry/checkouts")

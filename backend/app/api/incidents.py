@@ -34,8 +34,6 @@ def create_incident(body: IncidentIn, user: User = Depends(require("incident.wri
         start = end - timedelta(minutes=body.relative_minutes)
     else:
         start, end = body.window_start, body.window_end
-        if start.tzinfo is None:
-            start, end = start.replace(tzinfo=timezone.utc), end.replace(tzinfo=timezone.utc)
     number = (db.scalar(select(func.max(Incident.number))) or 0) + 1
     inc = Incident(number=number, title=body.title.strip(), description=body.description.strip(),
                    affected_service=body.affected_service, severity=body.severity, window_start=start, window_end=end,

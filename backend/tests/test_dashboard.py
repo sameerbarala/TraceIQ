@@ -57,3 +57,43 @@ def test_backfill_adds_cost_without_changing_scores():
         assert ev.summary["traceiq"] == {"evaluated": 1, "top1_accuracy": 0.5, "total_estimated_cost_usd": 0.0055}
         db.delete(ev)
         db.commit()
+
+
+def test_checkout_traffic_labels_measurement_and_freshness():
+    from app.api.system import checkout_traffic
+    from app.telemetry.sources import SourceStatus
+
+    end = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+    request = {"_ts": end - timedelta(seconds=5), "event": "http_request", "method": "POST", "path": "/api/checkout"}
+    healthy = {**request, "status_code": 200}
+    failed = {**request, "status_code": 502}
+    old_failure = {**failed, "_ts": end - timedelta(minutes=2)}
+    status = SourceStatus("logs", "ok", latest=end.isoformat())
+    result = checkout_traffic([healthy, failed, old_failure], status, end)
+    assert (result["status"], result["current_total"], result["current_failed"]) == ("failures", 2, 1)
+    assert sum(p["failed"] for p in result["points"]) == 2 / 5
+    success_only = checkout_traffic([healthy, old_failure], status, end)
+    assert (success_only["status"], success_only["current_failed"]) == ("zero_failures", 0)
+    assert checkout_traffic([old_failure], status, end)["status"] == "no_traffic"
+    assert checkout_traffic([], SourceStatus("logs", "unavailable"), end)["status"] == "missing"
+    assert checkout_traffic([], SourceStatus("logs", "empty", latest=old_failure["_ts"].isoformat()), end)["status"] == "stale"
+
+
+async def test_reachable_gateway_with_failing_operations_is_degraded(monkeypatch):
+    from app.api import system
+    from app.telemetry.sources import SourceStatus
+
+    async def health(services):
+        return {s["id"]: {"status": "healthy" if s["id"] == "api-gateway" else "unavailable"} for s in services}
+
+    async def metrics():
+        return {}, None
+
+    monkeypatch.setattr(system.sources, "check_health", health)
+    monkeypatch.setattr(system, "_instant", metrics)
+    monkeypatch.setattr(system.sources, "read_logs", lambda *args: (
+        [{"service": "api-gateway", "event": "http_request", "status_code": 502}], SourceStatus("logs", "ok")))
+    services = {s["id"]: s for s in await system.service_status()}
+    assert services["api-gateway"]["status"] == "degraded"
+    assert services["api-gateway"]["health"]["status"] == "healthy"
+    assert services["order-service"]["status"] == "unavailable"

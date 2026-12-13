@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.registry import CONFIGURED_EDGES, service_defs
+from app.core.registry import CHECKOUT_LATENCY_LIMIT_MS, CONFIGURED_EDGES, service_defs
 from app.evidence import der
 from app.evidence.candidates import build_candidates
 from app.evidence.validation import validate
@@ -19,7 +19,7 @@ from app.gemini.client import GeminiError, LLMClient, get_llm
 from app.gemini.pricing import estimate_cost
 from app.gemini.prompts import SYSTEM_BASELINE, SYSTEM_TRACEIQ, build_prompt
 from app.gemini.schemas import InvestigationOut
-from app.investigation.diagnostics import run_tool
+from app.investigation.diagnostics import finding, run_tool
 from app.models import DiagnosticCheck, Evidence, Hypothesis, HypothesisEvidence, Incident, InvestigationRun, TelemetrySnapshot
 from app.telemetry import sources
 
@@ -60,15 +60,16 @@ def _deser(c: dict) -> dict:
 async def collect_snapshot(db: Session, inc: Incident, baseline: timedelta = timedelta(minutes=10)) -> TelemetrySnapshot:
     start, end = inc.window_start, inc.window_end
     pre = start - baseline  # pre-window baseline for anomaly detection
-    logs, s_logs = sources.read_logs(start, end + timedelta(minutes=1))
+    logs, s_logs = sources.read_logs(start, end)
     metrics, s_metrics = await sources.collect_metrics(pre, end)
     err_traces, s_tr = await sources.search_traces(start, end, "api-gateway", errors_only=True, limit=25)
-    slow_traces, s_tr2 = await sources.search_traces(start, end, "api-gateway", min_duration_ms=1500, limit=10)
+    slow_traces, s_tr2 = await sources.search_traces(start, end, "api-gateway", min_duration_ms=CHECKOUT_LATENCY_LIMIT_MS, limit=10)
     seen = {t["trace_id"] for t in err_traces}
-    traces = err_traces + [t for t in slow_traces if t["trace_id"] not in seen]
+    traces = [t for t in err_traces + [t for t in slow_traces if t["trace_id"] not in seen]
+              if t.get("start") and start <= datetime.fromisoformat(t["start"]) <= end]
     health = await sources.check_health(service_defs())
     st = {"logs": s_logs.dict(), "metrics": s_metrics.dict(),
-          "traces": {**s_tr.dict(), "items": len(traces), "detail": f"{len(err_traces)} error, {len(traces) - len(err_traces)} slow"},
+          "traces": {**s_tr.dict(), "items": len(traces), "detail": f"{sum(t['error'] for t in traces)} error, {sum(not t['error'] for t in traces)} slow"},
           "health": {"name": "health", "status": "ok", "detail": {k: v["status"] for k, v in health.items()}}}
     if s_tr.status == "unavailable":
         st["traces"]["status"] = "unavailable"
@@ -106,6 +107,7 @@ def _persist_evidence(db: Session, run: InvestigationRun, items: list[dict], rou
 def _evidence_dicts(db: Session, run: InvestigationRun) -> list[dict]:
     rows = db.scalars(select(Evidence).where(Evidence.run_id == run.id).order_by(Evidence.code)).all()
     return [{"code": e.code, "type": e.type, "service": e.service, "timestamp": e.timestamp, "summary": e.summary,
+             "trace_id": e.trace_id, "request_id": e.request_id,
              "content": {k: v for k, v in e.content.items() if not k.startswith("_")},
              "polarity": e.content.get("_polarity", "abnormal"), "severity": e.content.get("_severity", 0.5), "id": e.id}
             for e in rows]
@@ -137,6 +139,13 @@ async def _ask(db: Session, run: InvestigationRun, llm: LLMClient, system: str, 
     return res.parsed
 
 
+
+def _uncertainty(text: str, has_gaps: bool) -> str:
+    if has_gaps and text.strip().lower().rstrip(".") in {"", "none", "n/a", "no uncertainty", "none remaining"}:
+        return "Evidence validation or missing information leaves this conclusion open."
+    return text
+
+
 def _store_hypotheses(db: Session, run: InvestigationRun, out: InvestigationOut, evidence: list[dict], window) -> list[Hypothesis]:
     for old in db.scalars(select(Hypothesis).where(Hypothesis.run_id == run.id)):
         db.delete(old)
@@ -147,7 +156,8 @@ def _store_hypotheses(db: Session, run: InvestigationRun, out: InvestigationOut,
         hd = h.model_dump(mode="json")
         v = validate(hd, evidence, window)
         hyp = Hypothesis(run_id=run.id, rank=i, component=hd["suspected_component"], category=hd["cause_category"],
-                         description=hd["probable_cause"], reasoning=hd["reasoning_summary"], uncertainty=hd["uncertainty"],
+                         description=hd["probable_cause"], reasoning=hd["reasoning_summary"],
+                         uncertainty=_uncertainty(hd["uncertainty"], v["status"] != "supported" or bool(hd["missing_information"])),
                          missing_information=hd["missing_information"],
                          suggested_check=None if hd["suggested_check"] == "none" else f"{hd['suggested_check']}:{hd['suggested_check_target']}",
                          model_confidence=hd["model_confidence"], validation_status=v["status"], validation_details=v)
@@ -159,8 +169,10 @@ def _store_hypotheses(db: Session, run: InvestigationRun, out: InvestigationOut,
         db.add(hyp)
         hyps.append(hyp)
     run.summary = out.investigation_summary
-    run.overall_uncertainty = out.overall_uncertainty
     run.missing_information = sorted({m for h in out.hypotheses for m in h.missing_information})[:20]
+    has_gaps = (not hyps or hyps[0].validation_status != "supported" or bool(run.missing_information)
+                or out.insufficient_evidence or out.needs_more_evidence)
+    run.overall_uncertainty = _uncertainty(out.overall_uncertainty, has_gaps)
     db.commit()
     return hyps
 
@@ -169,10 +181,7 @@ async def _diagnose(db: Session, run: InvestigationRun, tool: str, target: str, 
     status, result, ms = await run_tool(tool, target)
     code = None
     if status != "rejected":
-        healthy_words = ("healthy", "reachable", "ok")
-        text = json.dumps(result, default=str).lower()
-        abnormal = any(w in text for w in ("unavailable", "unreachable", "degraded", "error", "timed out", "auth_failed"))
-        polarity = "abnormal" if abnormal else ("normal" if any(w in text for w in healthy_words) else "abnormal")
+        polarity = {"attention": "abnormal", "normal": "normal"}.get(finding(status, result), "neutral")
         ev = _persist_evidence(db, run, [{
             "type": "diagnostic", "source": "diagnostic", "service": target, "timestamp": now(), "trace_id": None,
             "request_id": None, "severity": 0.9 if polarity == "abnormal" else 0.1, "polarity": polarity,
@@ -279,7 +288,8 @@ def _finish(db: Session, run: InvestigationRun, out: InvestigationOut | None) ->
     set_stage(db, run, "preparing_results")
     hyps = db.scalars(select(Hypothesis).where(Hypothesis.run_id == run.id)).all()
     inc = db.get(Incident, run.incident_id)
-    if out is None or not hyps or (out.insufficient_evidence and all(h.validation_status != "supported" for h in hyps)):
+    unsupported = all(h.validation_status in {"insufficient_evidence", "contradicted"} for h in hyps)
+    if out is None or unsupported or (out.insufficient_evidence and all(h.validation_status != "supported" for h in hyps)):
         run.status = "inconclusive"
         run.error = run.error or "Evidence was insufficient to support a probable root cause."
         inc.status = "inconclusive"
