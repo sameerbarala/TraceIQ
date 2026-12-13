@@ -15,7 +15,8 @@ from app.core.registry import CONFIGURED_EDGES, service_defs
 from app.evidence import der
 from app.evidence.candidates import build_candidates
 from app.evidence.validation import validate
-from app.gemini.client import GeminiError, LLMClient, estimate_cost, get_llm
+from app.gemini.client import GeminiError, LLMClient, get_llm
+from app.gemini.pricing import estimate_cost
 from app.gemini.prompts import SYSTEM_BASELINE, SYSTEM_TRACEIQ, build_prompt
 from app.gemini.schemas import InvestigationOut
 from app.investigation.diagnostics import run_tool
@@ -56,9 +57,9 @@ def _deser(c: dict) -> dict:
     return {**c, "timestamp": datetime.fromisoformat(c["timestamp"]) if c.get("timestamp") else None}
 
 
-async def collect_snapshot(db: Session, inc: Incident) -> TelemetrySnapshot:
+async def collect_snapshot(db: Session, inc: Incident, baseline: timedelta = timedelta(minutes=10)) -> TelemetrySnapshot:
     start, end = inc.window_start, inc.window_end
-    pre = start - timedelta(minutes=10)  # pre-window baseline for anomaly detection
+    pre = start - baseline  # pre-window baseline for anomaly detection
     logs, s_logs = sources.read_logs(start, end + timedelta(minutes=1))
     metrics, s_metrics = await sources.collect_metrics(pre, end)
     err_traces, s_tr = await sources.search_traces(start, end, "api-gateway", errors_only=True, limit=25)
@@ -115,7 +116,7 @@ def _account(run: InvestigationRun, in_tok: int, out_tok: int, calls: int, model
     run.output_tokens += out_tok
     run.api_calls += calls
     run.model = model
-    run.estimated_cost_usd = estimate_cost(run.input_tokens, run.output_tokens)
+    run.estimated_cost_usd = estimate_cost(run.input_tokens, run.output_tokens, run.model)
 
 
 async def _ask(db: Session, run: InvestigationRun, llm: LLMClient, system: str, prompt: str) -> InvestigationOut:

@@ -23,9 +23,11 @@ Do NOT change the problem statement, rename the project, or turn it into a gener
 - **Observability**: OpenTelemetry SDK in each ShopIQ service → OTel Collector → Jaeger; Prometheus scrapes
   `/metrics` of each service + postgres-exporter; structured JSON logs written to a rotated shared volume
   that TraceIQ mounts **read-only**.
-- **Fault lab**: predefined scenarios F01–F10 (`fault-lab/scenarios/scenarios.json`). Application-level faults
-  use token-authenticated internal endpoints on ShopIQ services. Container stop/start faults are host-side
-  scripts in `fault-lab/scripts/` run by a human. TraceIQ never gets the Docker socket.
+- **Fault lab**: predefined scenarios F01–F10 (`fault-lab/scenarios/scenarios.json`), all started by a human from the
+  Terminal with `fault-lab/scripts/fault.sh` (commands in `fault-lab/ERROR-COMMANDS.md`). Application-level faults
+  use token-authenticated internal endpoints on ShopIQ services, called from inside the service container; container
+  stop/start faults use `docker compose`. TraceIQ has no fault-injection page or endpoint and never gets the Docker
+  socket; it only performs an approved recovery and runs the benchmark.
 - **Evaluation**: `evaluation/` holds ground truth (isolated from the investigation engine), the single-prompt
   baseline and the CLI harness.
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import tempfile
 
+# Kept only for the opt-in `-m live` test; every other test runs with a blank key.
+os.environ["LIVE_GEMINI_API_KEY"] = os.environ.get("GEMINI_API_KEY", "")
 _tmp = tempfile.mkdtemp()
 os.environ.update({
     "DATABASE_URL": f"sqlite:///{_tmp}/test.db", "SECRET_KEY": "test", "RUN_WORKER": "false",

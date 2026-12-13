@@ -19,3 +19,4 @@ export const fmtPct = (v: number | null | undefined) =>
 export const fmtMs = (s: number | null | undefined) =>
   s === null || s === undefined ? "No data" : `${(s * 1000).toFixed(0)} ms`;
 export const titleCase = (s: string) => s.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+export const fmtUsd = (v: number | null | undefined) => (v === null || v === undefined ? "n/a" : v < 0.1 ? `$${v.toFixed(4)}` : `$${v.toFixed(2)}`);

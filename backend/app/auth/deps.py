@@ -22,7 +22,6 @@ PERMISSIONS: dict[str, set[str]] = {
     "investigate": {"admin", "engineer"},
     "review": {"admin", "engineer"},
     "recovery.decide": {"admin", "engineer"},
-    "lab": {"admin"},
     "evaluation.run": {"admin"},
     "users.manage": {"admin"},
     "audit.view": {"admin"},

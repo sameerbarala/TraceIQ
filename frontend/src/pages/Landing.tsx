@@ -1,70 +1,120 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Activity, ArrowRight, BrainCircuit, CheckCircle2, FileSearch, GitBranch, Lock, Network, ShieldCheck, UserCheck } from "lucide-react";
+import { Ban, Check, Database, UserCheck } from "lucide-react";
 import { Logo } from "@/components/Layout";
-import { Button, Card } from "@/components/ui";
+import { STOPS, StoreScene, alarmed, usePhone, type StopId } from "@/components/StoreScene";
+import { Button, buttonClass } from "@/components/ui";
 import { useAuth } from "@/features/auth/AuthContext";
+import { cn } from "@/lib/utils";
 
-const features = [
-  { icon: Activity, t: "Real telemetry collection", d: "Structured logs, Prometheus metrics and OpenTelemetry traces gathered automatically for the incident window." },
-  { icon: Network, t: "Dependency-aware evidence ranking", d: "DER scores evidence by dependency distance, failure propagation, shared trace IDs, timing and severity." },
-  { icon: BrainCircuit, t: "Structured Gemini hypotheses", d: "Google Gemini returns ranked, schema-validated root-cause hypotheses that cite evidence IDs." },
-  { icon: FileSearch, t: "Independent evidence validation", d: "Every cited ID is checked for existence, time window and component relation; ignored contradictions are flagged." },
-  { icon: ShieldCheck, t: "Read-only diagnostics", d: "A fixed allowlist of health, connectivity and metric checks. No shell, no SQL, no arbitrary network access." },
-  { icon: UserCheck, t: "Human-controlled decisions", d: "Engineers confirm, correct or reject diagnoses. Recovery needs a separate approval and fresh verification." },
+const steps: [string, string][] = [
+  ["Report", "An engineer says what is wrong and when it started."],
+  ["Collect", "TraceIQ gathers logs, metrics and traces, and hides secrets."],
+  ["Rank", "Evidence is scored along the service map."],
+  ["Explain", "Gemini proposes causes and cites evidence for each."],
+  ["Check", "TraceIQ verifies every citation and runs safe checks."],
+  ["Decide", "A person approves the fix, then it is tested again."],
 ];
-const steps = ["Engineer reports an incident", "TraceIQ collects logs, metrics, traces", "Redaction + correlation + DER ranking",
-  "Gemini proposes ranked hypotheses", "Evidence validated, read-only checks run", "Engineer reviews; recovery approved separately; verified"];
+// Small pieces of the real product, drawn still. The check names are the ones the backend allows.
+const chip = "rounded-sm border px-2 py-1 font-mono text-[13px] font-semibold leading-none";
+const limits: { title: string; text: string; tint: string; wide?: boolean; art: ReactNode }[] = [
+  { title: "No commands", text: "Gemini cannot run shell commands or scripts. It can only suggest checks from a short, fixed, read-only list.", tint: "bg-lavender", wide: true,
+    art: <div className="grid gap-2 sm:grid-cols-2">{["Database availability", "Service health", "Recent error logs", "Dependency connectivity", "Service metrics", "Error and latency patterns"].map((t) => (
+      <span key={t} className="flex items-center gap-2.5 rounded-md bg-surface px-4 py-3 text-[15px] font-bold"><Check className="h-4 w-4 text-ok" strokeWidth={3} />{t}</span>))}
+      <span className="flex items-center gap-2.5 rounded-md border-2 border-dashed border-[#c5bbdb] px-4 py-2.5 text-[15px] font-bold text-ink-2 sm:col-span-2"><Ban className="h-4 w-4" strokeWidth={2.6} />Anything else is refused</span></div> },
+  { title: "No database writes", text: "Gemini cannot run SQL. TraceIQ's own database check only reads.", tint: "bg-powder",
+    art: <div className="flex items-end gap-5"><span className="flex h-[104px] w-[104px] items-center justify-center rounded-xl bg-surface text-info"><Database className="h-12 w-12" strokeWidth={1.6} /></span>
+      <span className="grid gap-2 text-[15px] font-bold"><span className="flex items-center gap-2 text-ok"><Check className="h-4 w-4" strokeWidth={3} />Read</span><span className="flex items-center gap-2 text-ink-2"><Ban className="h-4 w-4" strokeWidth={2.6} />Change</span><span className="flex items-center gap-2 text-ink-2"><Ban className="h-4 w-4" strokeWidth={2.6} />Delete</span></span></div> },
+  { title: "Evidence citations checked", text: "Every cause must cite evidence. Citations that fail the check are crossed out.", tint: "bg-sage",
+    art: <div className="rounded-xl bg-surface p-5"><span className="text-[13px] font-bold">Supporting evidence</span><span className="mt-3 flex flex-wrap gap-2">{["E001", "E004", "E005", "E006", "E008"].map((c, i) => <span key={c} className={cn(chip, i ? "border-ok-fill bg-ok-soft text-ok" : "border-border bg-surface-2 text-muted line-through")}>{c}</span>)}</span></div> },
+  { title: "Human approval required", text: "An engineer confirms the diagnosis. Recovery then needs a second, separate approval.", tint: "bg-[#fdf0e8]", wide: true,
+    art: <div className="rounded-xl bg-surface p-5 sm:flex sm:items-center sm:justify-between sm:gap-6"><span className="flex items-center gap-4"><span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-lg bg-warn-soft text-warn"><UserCheck className="h-6 w-6" /></span><span className="text-lg font-extrabold leading-tight tracking-tight">Recovery approval required</span></span>
+      <span className="mt-4 flex gap-2 sm:mt-0"><span className={buttonClass({}, "cursor-default hover:bg-primary")}>Approve</span><span className={buttonClass({ variant: "danger" }, "cursor-default hover:bg-surface")}>Block</span></span></div> },
+];
+const display = "font-extrabold leading-[1.02] tracking-[-0.045em]";
 
 export function Landing() {
   const { me } = useAuth();
+  // The store opens healthy, then its database stops, so the first thing a visitor sees is a failure spreading.
+  const [broken, setBroken] = useState<StopId | null>(null);
+  const opening = useRef<number>(undefined);
+  useEffect(() => { opening.current = window.setTimeout(() => setBroken("postgres"), 1400); return () => clearTimeout(opening.current); }, []);
+  const choose = (id: StopId | null) => { clearTimeout(opening.current); setBroken(id); };
+  const narrow = usePhone();
+  const alerts = alarmed(broken).size;
   return (
-    <div className="min-h-full">
-      <header className="mx-auto flex max-w-6xl items-center justify-between px-6 py-5">
-        <Logo className="text-lg" />
-        <nav className="flex items-center gap-2">
-          <a href="#how" className="hidden px-3 text-sm text-muted hover:text-fg sm:inline">How it works</a>
-          <a href="#features" className="hidden px-3 text-sm text-muted hover:text-fg sm:inline">Features</a>
-          {me ? <Link to="/app"><Button>Open dashboard</Button></Link> : <><Link to="/login"><Button variant="ghost">Log in</Button></Link><Link to="/register"><Button>Get started</Button></Link></>}
-        </nav>
-      </header>
-      <section className="mx-auto max-w-6xl px-6 pb-16 pt-12 md:pt-20">
-        <p className="text-sm font-medium text-[#a99ffb]">Trace the Failure. Discover the Cause.</p>
-        <h1 className="mt-3 max-w-3xl text-4xl font-semibold leading-tight tracking-tight md:text-5xl">One failure. Multiple alerts. Find where it began.</h1>
-        <p className="mt-5 max-w-2xl text-lg text-muted">Investigate cloud-native incidents using Google Gemini, service dependency analysis and verifiable system evidence.</p>
-        <div className="mt-8 flex flex-wrap gap-3">
-          <Link to={me ? "/app" : "/register"}><Button size="lg">Get started <ArrowRight className="h-4 w-4" /></Button></Link>
-          <Link to="/login" state={{ demo: true }}><Button size="lg" variant="secondary">Judge demo login</Button></Link>
-        </div>
-        <Card className="mt-12 overflow-hidden p-6">
-          <div className="grid items-center gap-4 text-sm md:grid-cols-[1fr_auto_1fr_auto_1fr_auto_1fr]">
-            {[["API Gateway", "502 checkout failed", "warn"], ["Order Service", "payment call failed", "warn"], ["Payment Service", "DB connection refused", "warn"], ["PostgreSQL", "probable origin", "bad"]].map(([n, s, t], i) => (
-              <div key={n} className="contents">
-                {i > 0 && <ArrowRight className="mx-auto hidden h-4 w-4 text-muted md:block" />}
-                <div className={`rounded-lg border p-3 ${t === "bad" ? "border-bad/50 bg-bad/10" : "border-warn/40 bg-warn/5"}`}><div className="font-medium">{n}</div><div className="text-xs text-muted">{s}</div></div>
-              </div>))}
+    <div className="min-h-full overflow-x-clip bg-bg">
+      <div className="relative flex flex-col overflow-clip bg-primary text-white lg:min-h-[min(100svh,1000px)]">
+        <header className="relative z-10 mx-auto flex w-full max-w-[1360px] items-center justify-between gap-4 px-6 py-5">
+          <Logo onColor className="text-[22px]" />
+          <nav className="flex items-center gap-1 text-[15px] font-bold">
+            <a href="#proof" className="hidden rounded-md px-3 py-2 hover:bg-primary-hover md:inline">See a real case</a>
+            <a href="#how" className="hidden rounded-md px-3 py-2 hover:bg-primary-hover md:inline">How it works</a>
+            <Link to={me ? "/app" : "/login"} className={buttonClass({ variant: "secondary" }, "ml-2 border-white")}>{me ? "Open dashboard" : "Log in"}</Link>
+          </nav>
+        </header>
+
+        <section className="relative z-10 mx-auto grid w-full max-w-[1360px] gap-x-10 gap-y-7 px-6 pt-5 sm:pt-8 lg:grid-cols-[minmax(0,1fr)_310px] xl:grid-cols-[minmax(0,1fr)_350px]">
+          <h1 className={cn("text-[clamp(44px,min(6.4vw,11vh),100px)]", display, "leading-[0.95]")}><span className="block">One failure. </span><span className="block">Multiple alerts. </span><span className="block">Find where it began.</span></h1>
+          <div className="self-end lg:pb-2">
+            <p className="max-w-[440px] text-lg font-medium leading-relaxed">Find the origin of a cascading failure, with evidence you can verify.</p>
+            <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-4">
+              <Link to={me ? "/app" : "/register"} className={buttonClass({ variant: "secondary", size: "lg" }, "border-white px-7")}>Start investigation</Link>
+              <Link to="/login" state={{ demo: true }} className="text-[15px] font-bold underline decoration-white/50 decoration-[1.5px] underline-offset-4 hover:decoration-white">Judge demo login</Link>
+            </div>
           </div>
-          <p className="mt-4 text-xs text-muted">Illustration of failure propagation: callers report symptoms; TraceIQ looks for the deepest dependency that explains them.</p>
-        </Card>
+        </section>
+
+        <StoreScene broken={broken} onBreak={choose} tall={narrow} className={narrow ? "mx-auto mt-10 w-full max-w-[440px] px-3" : "mx-auto mb-6 mt-8 w-full max-w-[1240px] px-6 lg:mb-4 lg:mt-3 lg:h-[clamp(390px,calc(100svh-400px),600px)]"} />
+        <div className="relative z-10 mx-auto w-full max-w-[1360px] px-6 pb-6 lg:absolute lg:bottom-0 lg:left-1/2 lg:-translate-x-1/2">
+          <div className="flex min-h-14 w-full flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-xl bg-surface px-5 py-3 text-fg sm:w-fit" aria-live="polite">
+            <p className="text-[15px]">{broken ? <><b>{alerts} {alerts === 1 ? "alert" : "alerts"}, one cause.</b> Now break another.</> : <><b>All running.</b> Click a service to break it.</>}</p>
+            <Button variant="secondary" size="sm" onClick={() => choose(null)} disabled={!broken}>Repair {broken && STOPS.find((s) => s.id === broken)!.name}</Button>
+          </div>
+        </div>
+      </div>
+
+      <div className="border-y border-border/70 bg-surface"><ul className="mx-auto flex max-w-[1280px] flex-wrap items-center gap-x-12 gap-y-3 px-6 py-5 text-[17px] font-bold">
+        {["Ranks evidence", "Verifies citations", "Keeps humans in control"].map((t) => <li key={t} className="flex items-center gap-2.5"><span className="flex h-6 w-6 items-center justify-center rounded-full bg-sage text-ok"><Check className="h-3.5 w-3.5" strokeWidth={3} aria-hidden /></span>{t}</li>)}
+        <li className="text-sm font-medium text-muted lg:ml-auto">The model above is an illustration. The app uses only real telemetry.</li></ul></div>
+
+      <section id="proof" className="mx-auto max-w-[1280px] scroll-mt-4 px-6 py-20 md:py-28">
+        <div className="grid gap-x-16 gap-y-6 lg:grid-cols-2"><h2 className={cn("text-[38px] md:text-[56px]", display)}>Everyone raises the alarm. Only one service caused it.</h2>
+          <div className="grid content-end gap-4 text-[17px] leading-relaxed text-ink-2"><p>When a service fails, every service that calls it starts failing too. TraceIQ follows the calls back, ranks the evidence, asks Gemini for the likely cause and checks each piece of evidence Gemini cites.</p>
+            <p className="font-bold text-review">If the evidence is too weak, it says "inconclusive" instead of guessing.</p></div></div>
+        <figure className="mt-12">
+          <div className="rounded-2xl bg-powder p-3 sm:p-6 lg:p-10"><img src="/case.png" alt="A TraceIQ diagnosis naming the payment service, with numbered supporting evidence" className="block w-full rounded-xl shadow-lift" loading="lazy" /></div>
+          <figcaption className="mt-4 text-[15px] text-muted">A real diagnosis from our test lab. Crossed-out numbers are citations from Gemini that TraceIQ checked and rejected.</figcaption>
+        </figure>
       </section>
-      <section className="border-y border-border bg-surface/50"><div className="mx-auto grid max-w-6xl gap-10 px-6 py-14 md:grid-cols-2">
-        <div><h2 className="text-2xl font-semibold">The problem</h2><p className="mt-3 text-muted">In a microservice system one failing dependency makes every caller report errors. The gateway shows a checkout failure while the real cause is a database outage three hops away. Engineers lose time reading logs, metrics and traces across services to find where the failure began.</p></div>
-        <div><h2 className="text-2xl font-semibold">Our approach</h2><p className="mt-3 text-muted">TraceIQ focuses on root-cause localization. It collects real telemetry, ranks evidence with the service dependency graph, asks Gemini for structured hypotheses, verifies every citation independently and keeps humans in charge of diagnosis and recovery. Uncertainty is reported, not hidden.</p></div>
-      </div></section>
-      <section id="features" className="mx-auto max-w-6xl px-6 py-14"><h2 className="text-2xl font-semibold">Core features</h2>
-        <div className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{features.map((f) => (
-          <Card key={f.t} className="p-5"><f.icon className="h-5 w-5 text-[#a99ffb]" /><h3 className="mt-3 font-medium">{f.t}</h3><p className="mt-1.5 text-sm text-muted">{f.d}</p></Card>))}</div></section>
-      <section id="how" className="mx-auto max-w-6xl px-6 pb-14"><h2 className="text-2xl font-semibold">How it works</h2>
-        <ol className="mt-6 grid gap-3 md:grid-cols-3">{steps.map((s, i) => (
-          <li key={s} className="flex gap-3 rounded-lg border border-border bg-surface p-4 text-sm"><span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-primary/20 text-xs text-[#a99ffb]">{i + 1}</span>{s}</li>))}</ol></section>
-      <section className="mx-auto max-w-6xl px-6 pb-14"><div className="grid gap-6 md:grid-cols-2">
-        <Card className="p-6"><h2 className="text-lg font-semibold">Benefits</h2><ul className="mt-3 space-y-2 text-sm text-muted">
-          {["Less manual log, metric and trace correlation", "Clickable evidence behind every hypothesis", "Explicit uncertainty and inconclusive results", "Measured against a single-prompt Gemini baseline", "Runs locally with Docker Compose on a laptop"].map((b) => <li key={b} className="flex gap-2"><CheckCircle2 className="h-4 w-4 shrink-0 text-ok" />{b}</li>)}</ul></Card>
-        <Card className="p-6"><h2 className="text-lg font-semibold">Technology</h2><div className="mt-3 flex flex-wrap gap-2 text-xs">
-          {["React + TypeScript", "FastAPI", "Google Gemini (google-genai)", "SQLite + SQLAlchemy", "PostgreSQL", "OpenTelemetry", "Jaeger", "Prometheus", "Docker Compose", "Argon2id sessions"].map((t) => <span key={t} className="rounded-full border border-border px-2.5 py-1 text-muted">{t}</span>)}</div>
-          <p className="mt-4 flex items-center gap-2 text-xs text-muted"><Lock className="h-3.5 w-3.5" />Read-only investigation · no Docker socket · secrets redacted before AI analysis</p></Card>
-      </div></section>
-      <footer className="border-t border-border"><div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-6 py-6 text-xs text-muted">
-        <span className="flex items-center gap-2"><GitBranch className="h-3.5 w-3.5" />TraceIQ · Team HexaCore · BMS Institute of Technology and Management · CODERED'26 (PS02)</span>
-        <span>Prototype for evaluation. Not production-hardened.</span></div></footer>
+
+      <section id="how" className="scroll-mt-4 bg-lavender">
+        <div className="mx-auto max-w-[1280px] px-6 py-20 md:py-24">
+          <h2 className={cn("text-[38px] md:text-[56px]", display)}>From alert to answer</h2>
+          <ol className="relative mt-12 grid gap-9 lg:grid-cols-6 lg:gap-0">
+            <span className="absolute bottom-12 left-[21px] top-4 w-1 bg-brand lg:bottom-auto lg:left-4 lg:right-[16.6%] lg:top-[21px] lg:h-1 lg:w-auto" aria-hidden />
+            {steps.map(([t, d], i) => (
+              <li key={t} className="relative flex gap-5 lg:block lg:pr-6">
+                <span className={cn("flex h-[46px] w-[46px] shrink-0 items-center justify-center rounded-full border-4 text-[17px] font-extrabold", i === steps.length - 1 ? "border-primary bg-primary text-white" : "border-brand bg-surface")}>{i + 1}</span>
+                <div className="lg:mt-5"><h3 className="text-xl font-extrabold tracking-tight">{t}</h3><p className="mt-1 text-[15px] leading-relaxed text-ink-2">{d}</p></div>
+              </li>))}
+          </ol>
+        </div>
+      </section>
+
+      <section className="mx-auto max-w-[1280px] px-6 py-20 md:py-28">
+        <div className="max-w-2xl"><h2 className={cn("text-[38px] md:text-[56px]", display)}>AI has limits</h2><p className="mt-4 text-[17px] leading-relaxed text-ink-2">TraceIQ enforces them in code. Gemini can suggest a cause, but it cannot act on one.</p></div>
+        <ul className="mt-10 grid gap-5 lg:grid-cols-5">{limits.map((l) => (
+          <li key={l.title} className={cn("flex flex-col justify-between gap-10 rounded-2xl p-6 md:p-8", l.tint, l.wide ? "lg:col-span-3" : "lg:col-span-2")}>
+            <div aria-hidden>{l.art}</div>
+            <div><h3 className="text-[25px] font-extrabold leading-tight tracking-[-0.03em]">{l.title}</h3><p className="mt-2 max-w-md text-[15px] leading-relaxed text-ink-2">{l.text}</p></div></li>))}</ul>
+      </section>
+
+      <footer className="border-t border-border/70 bg-surface">
+        <div className="mx-auto flex max-w-[1280px] flex-wrap items-end justify-between gap-x-10 gap-y-8 px-6 py-14 md:py-16">
+          <p className={cn("text-[34px] md:text-[52px]", display)}>Trace the Failure.<br />Discover the Cause.</p>
+          <p className="max-w-sm text-sm leading-relaxed text-muted">Built with React, TypeScript, FastAPI, Google Gemini, SQLite, PostgreSQL, OpenTelemetry, Jaeger and Prometheus. It runs on one laptop with Docker Compose.</p>
+        </div>
+      </footer>
     </div>);
 }

@@ -51,6 +51,9 @@ def _classify(exc: Exception) -> GeminiError:
         msg = (getattr(exc, "message", None) or str(exc))[:300]
         if code in (401, 403) or "API key not valid" in msg or "API_KEY_INVALID" in msg:
             return GeminiError("auth", f"Gemini rejected the API key ({code})")
+        if code == 429 and "PerDay" in f"{getattr(exc, 'details', '')}{exc}":
+            return GeminiError("quota_exhausted", "The daily Gemini request quota for this model is used up. Wait for the "
+                               "daily reset, enable billing, or set GEMINI_MODEL to a model with quota left.")
         if code == 429:
             return GeminiError("rate_limited", f"Gemini rate limit or quota exceeded: {msg}", retryable=True)
         if code == 404:
@@ -62,6 +65,23 @@ def _classify(exc: Exception) -> GeminiError:
     if "Connect" in name or "Network" in name or "Timeout" in name:
         return GeminiError("network", f"Network error contacting Gemini: {name}", retryable=True)
     return GeminiError("unexpected", f"{name}: {str(exc)[:200]}")
+
+
+_LIMITS = {"maxLength": "at most {} characters", "maxItems": "at most {} items", "minimum": "minimum {}", "maximum": "maximum {}"}
+
+
+def wire_schema(node):
+    """JSON schema sent to Gemini. Size limits make its constrained decoder reject the schema ("too many states"), so
+    they travel as description text; Pydantic still enforces every limit on the reply. Enums and required stay."""
+    if isinstance(node, list):
+        return [wire_schema(v) for v in node]
+    if not isinstance(node, dict):
+        return node
+    hints = [text.format(node[k]) for k, text in _LIMITS.items() if isinstance(node.get(k), int)]
+    out = {k: wire_schema(v) for k, v in node.items() if not (k in _LIMITS and isinstance(v, int))}
+    if hints:
+        out["description"] = "; ".join(hints)
+    return out
 
 
 class GeminiClient:
@@ -78,7 +98,7 @@ class GeminiClient:
     async def generate(self, system: str, prompt: str, schema: type[BaseModel]) -> GeminiResult:
         from google.genai import types
         cfg = types.GenerateContentConfig(system_instruction=system, response_mime_type="application/json",
-                                          response_schema=schema, temperature=0.2, max_output_tokens=8192)
+                                          response_json_schema=wire_schema(schema.model_json_schema()), temperature=0.2, max_output_tokens=8192)
         attempts, last = 0, None
         in_tok = out_tok = 0
         t0 = time.perf_counter()
@@ -113,12 +133,30 @@ class GeminiClient:
         raise last
 
 
+_probe_cache: dict[tuple[str, int], tuple[float, bool, str]] = {}
+PROBE_TIMEOUT_S = 20
+PROBE_TTL_S = {True: 600, False: 30}
+
+
+async def probe_model() -> tuple[bool, str]:
+    """Check that the configured model really generates. Model metadata is not enough: retired models are still
+    listed but answer 404 on generation. Cached so refreshing the settings page does not spend quota."""
+    s = get_settings()
+    key = (s.gemini_model, hash(s.gemini_api_key))
+    hit = _probe_cache.get(key)
+    if hit and time.monotonic() - hit[0] < PROBE_TTL_S[hit[1]]:
+        return hit[1], hit[2]
+    try:
+        client = GeminiClient()
+        await asyncio.wait_for(client._client.aio.models.generate_content(model=client.model, contents="Reply with: ok"),
+                               PROBE_TIMEOUT_S)
+        ok, detail = True, "test generation succeeded"
+    except Exception as exc:  # noqa: BLE001
+        err = _classify(exc)
+        ok, detail = False, f"{err.kind}: {str(err)[:200]}"
+    _probe_cache[key] = (time.monotonic(), ok, detail)
+    return ok, detail
+
+
 def get_llm() -> LLMClient:
     return GeminiClient()
-
-
-def estimate_cost(in_tok: int, out_tok: int) -> float | None:
-    s = get_settings()
-    if s.gemini_price_input_per_mtok is None or s.gemini_price_output_per_mtok is None:
-        return None
-    return round(in_tok / 1e6 * s.gemini_price_input_per_mtok + out_tok / 1e6 * s.gemini_price_output_per_mtok, 6)

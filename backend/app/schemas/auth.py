@@ -2,16 +2,21 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from pydantic import BaseModel, Field
+from typing import Annotated
+
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.schemas.common import ORM
 
 EMAIL_RE = r"^[^@\s]{1,64}@[^@\s]{1,190}\.[A-Za-z]{2,}$"
 
+DisplayName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+Email = Annotated[str, StringConstraints(strip_whitespace=True, pattern=EMAIL_RE, max_length=254)]
+
 
 class RegisterIn(BaseModel):
-    email: str = Field(pattern=EMAIL_RE, max_length=254)
-    display_name: str = Field(min_length=1, max_length=80)
+    email: Email
+    display_name: DisplayName
     password: str = Field(min_length=1, max_length=128)
 
 
@@ -21,7 +26,7 @@ class LoginIn(BaseModel):
 
 
 class ProfileIn(BaseModel):
-    display_name: str = Field(min_length=1, max_length=80)
+    display_name: DisplayName
 
 
 class ChangePasswordIn(BaseModel):

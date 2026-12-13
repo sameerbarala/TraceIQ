@@ -3,14 +3,14 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, not_, or_, select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import require
 from app.core.audit import audit
 from app.core.db import get_db
 from app.core.errors import AppError
-from app.models import DiagnosticCheck, Evidence, Hypothesis, Incident, InvestigationRun, User
+from app.models import BENCHMARK_MARK, DiagnosticCheck, Evidence, Hypothesis, Incident, InvestigationRun, User
 from app.schemas.common import Page
 from app.schemas.incidents import DiagnosticOut, EvidenceOut, HypothesisOut, IncidentIn, IncidentOut, RunOut
 
@@ -50,11 +50,13 @@ def create_incident(body: IncidentIn, user: User = Depends(require("incident.wri
 @router.get("/incidents", response_model=Page[IncidentOut])
 def list_incidents(q: str | None = Query(None, max_length=100), severity: str | None = Query(None, pattern="^sev[1-4]$"),
                    status: str | None = Query(None, max_length=32), date_from: datetime | None = None,
-                   date_to: datetime | None = None, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
+                   date_to: datetime | None = None, include_benchmark: bool = True, page: int = Query(1, ge=1), page_size: int = Query(20, ge=1, le=100),
                    _: User = Depends(require("view")), db: Session = Depends(get_db)):
     stmt = select(Incident)
     if q:
         stmt = stmt.where(or_(Incident.title.contains(q), Incident.description.contains(q)))
+    if not include_benchmark:
+        stmt = stmt.where(not_(Incident.observations.startswith(BENCHMARK_MARK, autoescape=True)))
     if severity:
         stmt = stmt.where(Incident.severity == severity)
     if status:

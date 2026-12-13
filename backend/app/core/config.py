@@ -28,7 +28,7 @@ class Settings(BaseSettings):
     demo_user_password: str = ""
 
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.5-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     gemini_timeout_seconds: float = 60
     gemini_max_retries: int = 2
     gemini_price_input_per_mtok: OptFloat = None

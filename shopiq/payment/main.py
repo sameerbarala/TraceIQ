@@ -52,8 +52,8 @@ async def create_payment(body: PaymentIn):
                   extra={"event": "payment_internal_error", "error_type": "InternalProcessingError",
                          "order_id": str(body.order_id)})
         raise HTTPException(status_code=500, detail="payment processing error")
-    # simulated authorization: test card 4000000000000002 is declined, everything else authorized
-    status = "declined" if body.card_number == "4000000000000002" else "authorized"
+    # simulated authorization: every test card is approved (no declined-card option in the test store)
+    status = "authorized"
 
     async def tx(conn):
         existing = await conn.fetchrow("SELECT id, status FROM payments WHERE idempotency_key=$1", body.idempotency_key)

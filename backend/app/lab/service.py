@@ -1,5 +1,7 @@
-"""Fault Lab (admin only). Executes ONLY predefined scenarios against fixed ShopIQ internal endpoints using LAB_TOKEN.
-Never imported by app.investigation / app.gemini. Container stop/start scenarios are host-side scripts."""
+"""ShopIQ test-store helpers used by approved recovery, recovery verification and the benchmark. No web page or API
+endpoint lets anyone start a fault: people start breaks from the Terminal with fault-lab/scripts/fault.sh.
+Executes ONLY predefined scenarios against fixed ShopIQ internal endpoints using LAB_TOKEN.
+Never imported by app.investigation / app.gemini."""
 from __future__ import annotations
 
 import asyncio

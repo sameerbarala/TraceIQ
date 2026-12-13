@@ -17,6 +17,11 @@ def _body(code: str, message: str, details: Any = None) -> dict:
     return {"error": {"code": code, "message": message, "details": details}}
 
 
+# Plain sentences for the form fields people type into; other fields fall back to naming the field.
+FIELD_HELP = {"email": "Enter a full email address, such as name@example.com", "display_name": "Enter a name of 1 to 80 characters",
+              "password": "Enter a password of up to 128 characters"}
+
+
 def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(AppError)
     async def app_error(_: Request, exc: AppError):
@@ -31,7 +36,9 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError):
         details = [{"loc": list(e.get("loc", [])), "msg": e.get("msg")} for e in exc.errors()]
-        return JSONResponse(_body("validation_error", "Request validation failed", details), status_code=422)
+        field = str(details[0]["loc"][-1]) if details and details[0]["loc"] else ""
+        message = FIELD_HELP.get(field) or (f"Check the field \"{field.replace('_', ' ')}\": {details[0]['msg']}" if field else "Request validation failed")
+        return JSONResponse(_body("validation_error", message, details), status_code=422)
 
     @app.exception_handler(Exception)
     async def unhandled(_: Request, exc: Exception):

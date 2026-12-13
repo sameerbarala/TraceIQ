@@ -16,6 +16,7 @@ Catalogue: `fault-lab/scenarios/scenarios.json` (no labels). Ground truth: `eval
 
 Categories: availability (F01, F04, F06), configuration (F02, F03), application (F05), latency (F07–F09), resource (F10).
 
-Reset: Fault Lab → *Emergency reset* (app-level knobs; recorded as admin intervention) and
-`./fault-lab/scripts/fault.sh reset` (starts stopped containers). Lab endpoints require `LAB_TOKEN` and accept only the
+Every break is started by a person in the Terminal: `./fault-lab/scripts/fault.sh F01` … `F10` (full list in
+`fault-lab/ERROR-COMMANDS.md`). Undo with `fault.sh clear` (app-level knobs) or `fault.sh reset` (also starts stopped
+containers). TraceIQ has no page or API endpoint that starts a fault; it only performs an approved recovery. Lab endpoints require `LAB_TOKEN` and accept only the
 predefined knobs (`shopiq/common/shopiq_lab.py`). TraceIQ has no Docker access.

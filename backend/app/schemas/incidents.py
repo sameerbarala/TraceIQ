@@ -11,7 +11,9 @@ from app.schemas.common import ORM
 class IncidentIn(BaseModel):
     title: str = Field(min_length=3, max_length=200)
     description: str = Field(min_length=3, max_length=4000)
-    affected_service: str = Field(pattern="^(api-gateway|order-service|payment-service|postgresql)$")
+    # Where customers see the symptom. The reporter does not know which service is broken, so this defaults to the
+    # store's front door (every checkout enters there); finding the real origin is TraceIQ's job.
+    affected_service: str = Field(default="api-gateway", pattern="^(api-gateway|order-service|payment-service|postgresql)$")
     severity: str = Field(pattern="^sev[1-4]$")
     window_start: datetime | None = None
     window_end: datetime | None = None

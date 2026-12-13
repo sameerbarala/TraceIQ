@@ -65,7 +65,7 @@ describe("authentication", () => {
 });
 
 describe("role-specific navigation", () => {
-  it("hides lab and audit for engineers and new-incident for viewers", async () => {
+  it("hides audit for engineers and new-incident for viewers", async () => {
     handler = (url) => url.endsWith("/api/auth/me") ? { status: 200, body: VIEWER } : url.includes("/api/incidents") ? { status: 200, body: { items: [], total: 0, page: 1, page_size: 15 } } : { status: 200, body: {} };
     renderAt("/app/incidents");
     expect(await screen.findByText("No incidents match these filters")).toBeInTheDocument();

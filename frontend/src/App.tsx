@@ -7,10 +7,10 @@ import { Incidents, NewIncident } from "@/pages/Incidents";
 import { IncidentPage } from "@/pages/Investigation";
 import { ServiceMap } from "@/pages/ServiceMap";
 import { Telemetry } from "@/pages/Telemetry";
-import { FaultLab } from "@/pages/FaultLab";
 import { Reports, ReportView } from "@/pages/Reports";
 import { Evaluation } from "@/pages/Evaluation";
 import { AuditLog, SettingsPage } from "@/pages/Settings";
+import { ProfilePage } from "@/pages/Profile";
 
 export function App() {
   return (
@@ -28,9 +28,9 @@ export function App() {
         <Route path="reports" element={<Reports />} />
         <Route path="reports/:id" element={<ReportView />} />
         <Route path="evaluation" element={<Evaluation />} />
-        <Route path="lab" element={<FaultLab />} />
         <Route path="audit" element={<AuditLog />} />
         <Route path="settings" element={<SettingsPage />} />
+        <Route path="profile" element={<ProfilePage />} />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>);

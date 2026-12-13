@@ -18,16 +18,28 @@ from app.evaluation.scoring import score_run
 from app.investigation import worker
 from app.investigation.engine import collect_snapshot
 from app.lab import service as lab
-from app.models import (DiagnosticCheck, Evidence, EvaluationResult, EvaluationRun, Hypothesis, HypothesisEvidence,
+from app.models import (BENCHMARK_MARK, DiagnosticCheck, Evidence, EvaluationResult, EvaluationRun, Hypothesis, HypothesisEvidence,
                         Incident, InvestigationRun)
 
 log = logging.getLogger("traceiq.eval")
 WARMUP_REQUESTS = 10
 FAULT_REQUESTS = 15
 SETTLE_SECONDS = 20
+# Isolation between scenarios. Prometheus rates look back 1 minute, so after a reset we wait QUIET_SECONDS before the
+# healthy baseline starts; the incident window then opens LOOKBACK_SECONDS before injection. Nothing the models see
+# (logs, traces, metrics or the metric baseline) can therefore contain the previous scenario's fault.
+QUIET_SECONDS = 80
+BASELINE_SECONDS = 60
+LOOKBACK_SECONDS = 30
 # Ground-truth-free incident text shared by every scenario (the evaluator never describes the fault).
 INCIDENT_TEXT = ("Checkout requests are failing or slow",
                  "Customers report that checkout is failing or taking too long. Investigate the cause.")
+
+
+
+class QuotaExhausted(RuntimeError):
+    """Daily Gemini quota is gone: stop, because every later run would be scored as a wrong diagnosis."""
+
 
 HostHook = Callable[[str, str], Awaitable[bool]]  # (scenario_id, "inject"|"reset") -> success
 
@@ -54,9 +66,12 @@ async def run_scenario(eval_id: str, sid: str, approaches_order: list[str], user
             db.commit()
         return
     await lab.reset_all()
+    await asyncio.sleep(QUIET_SECONDS)
+    baseline_start = datetime.now(timezone.utc)
     await lab.generate_traffic(WARMUP_REQUESTS)
-    await asyncio.sleep(SETTLE_SECONDS / 2)
-    window_start = datetime.now(timezone.utc) - timedelta(seconds=30)
+    window_start = baseline_start + timedelta(seconds=BASELINE_SECONDS)
+    inject_at = window_start + timedelta(seconds=LOOKBACK_SECONDS)
+    await asyncio.sleep(max(0, (inject_at - datetime.now(timezone.utc)).total_seconds()))
     injected = True
     if sc["mode"] == "lab_api":
         injected = (await lab.apply_scenario(sid)).get("success", False)
@@ -69,10 +84,10 @@ async def run_scenario(eval_id: str, sid: str, approaches_order: list[str], user
             num = (db.scalar(select(Incident.number).order_by(Incident.number.desc()).limit(1)) or 0) + 1
             inc = Incident(number=num, title=INCIDENT_TEXT[0], description=INCIDENT_TEXT[1], affected_service="api-gateway",
                            severity="sev2", window_start=window_start, window_end=datetime.now(timezone.utc),
-                           observations=f"[benchmark {eval_id[:8]}]", created_by=user_id or _system_user(db), status="created")
+                           observations=f"{BENCHMARK_MARK}{eval_id[:8]}]", created_by=user_id or _system_user(db), status="created")
             db.add(inc)
             db.commit()
-            snap = await collect_snapshot(db, inc)
+            snap = await collect_snapshot(db, inc, baseline=window_start - baseline_start)
             run_ids = {}
             for a in approaches_order:
                 r = InvestigationRun(incident_id=inc.id, mode=a, status="queued_eval", snapshot_id=snap.id, created_by=user_id)
@@ -86,6 +101,10 @@ async def run_scenario(eval_id: str, sid: str, approaches_order: list[str], user
                 db.commit()
             await _process(run_ids[a], llm)
             _record(eval_id, sid, a, run_ids[a], injected)
+            with SessionLocal() as db:
+                err = db.get(InvestigationRun, run_ids[a]).error or ""
+            if err.startswith("gemini_quota_exhausted"):
+                raise QuotaExhausted(f"stopped at {sid}/{a}; accuracy from this run is not valid. {err}")
     finally:
         if sc["mode"] == "lab_api":
             await lab.reset_all()

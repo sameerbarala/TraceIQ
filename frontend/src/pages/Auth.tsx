@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation } from "react-router-dom";
 import { Eye, EyeOff } from "lucide-react";
 import { Logo } from "@/components/Layout";
-import { Button, Card, Field, Input } from "@/components/ui";
+import { StoreScene } from "@/components/StoreScene";
+import { Button, Field, Input, Spinner } from "@/components/ui";
 import { useAuth } from "@/features/auth/AuthContext";
 
 export const passwordProblems = (p: string) => [
@@ -20,15 +21,20 @@ function PasswordInput({ value, onChange, id, autoComplete }: { value: string; o
 
 function Shell({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="flex min-h-full items-center justify-center p-4">
-      <div className="w-full max-w-sm"><Link to="/" className="mb-6 flex justify-center"><Logo className="text-xl" /></Link>
-        <Card className="p-6"><h1 className="mb-5 text-lg font-semibold">{title}</h1>{children}</Card></div>
+    <div className="grid min-h-full grid-rows-[auto_1fr] lg:grid-cols-2 lg:grid-rows-1">
+      <div className="flex flex-col overflow-clip bg-primary px-6 py-5 text-white lg:px-14 lg:py-10">
+        <Link to="/" className="relative z-10 w-fit"><Logo onColor className="text-[22px]" /></Link>
+        <p className="relative z-10 mt-10 hidden max-w-xl text-[44px] font-extrabold leading-[1.05] tracking-[-0.04em] lg:block xl:text-[52px]">Find the origin, with evidence you can verify.</p>
+        <StoreScene broken="postgres" className="mx-auto my-auto hidden w-[calc(100%+7rem)] max-w-none shrink-0 lg:-mx-14 lg:block" />
+      </div>
+      <div className="flex items-start justify-center px-6 py-10 lg:items-center">
+        <div className="w-full max-w-[400px]"><h1 className="mb-7 text-[32px] font-extrabold leading-tight tracking-[-0.035em]">{title}</h1>{children}</div>
+      </div>
     </div>);
 }
 
 export function Login() {
-  const { login } = useAuth();
-  const nav = useNavigate();
+  const { login, me, loading } = useAuth();
   const loc = useLocation() as { state?: { from?: string; expired?: boolean; demo?: boolean } };
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -36,48 +42,52 @@ export function Login() {
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setErr(""); setBusy(true);
-    try { await login(email, password); nav(loc.state?.from ?? "/app", { replace: true }); }
+    try { await login(email.trim(), password); }
     catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
+  if (loading) return <Spinner label="Checking session…" />;
+  if (me) return <Navigate to={loc.state?.from ?? "/app"} replace />;
   return (
     <Shell title="Sign in to TraceIQ">
-      {loc.state?.expired && <p className="mb-4 rounded-md border border-warn/30 bg-warn/10 p-2 text-xs text-warn">Your session expired. Please sign in again.</p>}
-      {loc.state?.demo && <p className="mb-4 rounded-md border border-accent/30 bg-accent/10 p-2 text-xs text-accent">Use the judge demo credentials provided by the team.</p>}
+      {loc.state?.expired && <p className="mb-4 rounded-md bg-warn-soft p-3 text-sm text-warn">Your session expired. Please sign in again.</p>}
+      {loc.state?.demo && <p className="mb-4 rounded-md bg-powder p-3 text-sm">Use the judge demo credentials provided by the team.</p>}
       <form onSubmit={submit} className="grid gap-4">
         <Field label="Email"><Input id="email" type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" required /></Field>
         <Field label="Password"><PasswordInput id="password" value={password} onChange={setPassword} autoComplete="current-password" /></Field>
         {err && <p className="text-sm text-bad" role="alert">{err}</p>}
-        <Button type="submit" loading={busy}>Sign in</Button>
+        <Button type="submit" size="lg" loading={busy}>Sign in</Button>
       </form>
-      <p className="mt-4 text-center text-xs text-muted">No account? <Link to="/register" className="text-accent">Create one</Link> (viewer access).<br />Forgot your password? Ask an administrator to reset it.</p>
+      <p className="mt-6 text-sm leading-relaxed text-muted">No account? <Link to="/register" className="text-accent">Create one</Link> (viewer access).<br />Forgot your password? Ask an administrator to reset it.</p>
     </Shell>);
 }
 
 export function Register() {
-  const { register } = useAuth();
-  const nav = useNavigate();
+  const { register, me, loading } = useAuth();
   const [f, setF] = useState({ email: "", name: "", password: "", confirm: "" });
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const problems = passwordProblems(f.password);
   const submit = async (e: FormEvent) => {
     e.preventDefault(); setErr("");
+    if (!f.name.trim()) return setErr("Enter your name.");
     if (problems.length) return setErr(`Password needs ${problems.join(", ")}.`);
     if (f.password !== f.confirm) return setErr("Passwords do not match.");
     setBusy(true);
-    try { await register(f.email, f.name, f.password); nav("/app"); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+    try { await register(f.email.trim(), f.name.trim(), f.password); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
   };
+  if (loading) return <Spinner label="Checking session…" />;
+  if (me) return <Navigate to="/app" replace />;
   return (
     <Shell title="Create an account">
       <form onSubmit={submit} className="grid gap-4">
-        <Field label="Display name"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required maxLength={80} /></Field>
+        <Field label="Display name"><Input autoComplete="name" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} required maxLength={80} /></Field>
         <Field label="Email"><Input type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} autoComplete="username" required /></Field>
         <Field label="Password" hint={f.password && problems.length ? `Needs ${problems.join(", ")}` : "At least 10 characters with a letter and a number"}>
           <PasswordInput id="new-password" value={f.password} onChange={(v) => setF({ ...f, password: v })} autoComplete="new-password" /></Field>
-        <Field label="Confirm password"><PasswordInput id="confirm-password" value={f.confirm} onChange={(v) => setF({ ...f, confirm: v })} autoComplete="new-password" /></Field>
+        <Field label="Confirm password" error={f.confirm && f.confirm !== f.password ? "Does not match yet" : undefined}><PasswordInput id="confirm-password" value={f.confirm} onChange={(v) => setF({ ...f, confirm: v })} autoComplete="new-password" /></Field>
         {err && <p className="text-sm text-bad" role="alert">{err}</p>}
-        <Button type="submit" loading={busy}>Create account</Button>
+        <Button type="submit" size="lg" loading={busy}>Create account</Button>
       </form>
-      <p className="mt-4 text-center text-xs text-muted">New accounts get Viewer access; an administrator can grant Engineer access. <Link to="/login" className="text-accent">Sign in</Link></p>
+      <p className="mt-6 text-sm leading-relaxed text-muted">Already have an account? <Link to="/login" className="text-accent">Sign in</Link><br />New accounts can view everything. An administrator can give you Engineer access to investigate.</p>
     </Shell>);
 }

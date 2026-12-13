@@ -46,3 +46,6 @@ export interface ServiceStatus {
 }
 export const COMPONENTS = ["api-gateway", "order-service", "payment-service", "postgresql"] as const;
 export const CATEGORIES = ["unavailable", "connection_configuration", "authentication_failure", "application_error", "latency", "resource_exhaustion", "other"] as const;
+
+/** One Prometheus range query from /api/telemetry/metrics. */
+export interface MetricSeries { series: { labels: Record<string, string>; points: [number, number][] }[]; error: string | null; query?: string; step?: number }

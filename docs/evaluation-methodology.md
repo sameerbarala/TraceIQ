@@ -12,7 +12,8 @@ Differences in information budget are intentional and disclosed: B can run live 
 calls, tokens and cost are reported for both.
 
 ## Procedure per scenario
-reset lab → 10 healthy checkouts → inject fault (lab API, or host script acknowledged by an operator/CLI) → 15 real
+reset lab → wait 80 s so the previous fault leaves Prometheus’ 1-minute rates → 10 healthy checkouts and a 60 s healthy
+baseline → open the incident window → 30 s later inject fault (lab API, or host script acknowledged by an operator/CLI) → 15 real
 checkouts → settle 20 s → create incident with a fixed, fault-agnostic text (“Checkout requests are failing or slow”,
 affected `api-gateway`) → freeze one telemetry snapshot → run both approaches on it (order alternates per scenario;
 scenario order shuffled with a recorded seed) → score → reset.
@@ -28,7 +29,7 @@ Scenarios: F01–F10 plus H00 (healthy, no fault). Ground truth (`evaluation/gro
 | Evidence relevance | valid supporting references that are abnormal and concern a ground-truth component or its direct neighbour / valid references (deterministic rubric) |
 | Diagnostic checks | checks per run |
 | API calls, tokens | from Gemini `usage_metadata` |
-| Estimated cost | only if `GEMINI_PRICE_*` are set; otherwise "unavailable" |
+| Estimated cost | recorded tokens × Google's published paid-tier price (`backend/app/gemini/pricing.py`, with source and date). For runs recorded before the table existed it was added later from their stored token counts. The team uses the free tier |
 | Inconclusive / failed rate | run status |
 
 Reference validity ≠ relevance ≠ causal correctness. Small samples (one run per scenario per benchmark) make results

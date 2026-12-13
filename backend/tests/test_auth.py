@@ -101,3 +101,15 @@ def test_change_password(client_factory):
     login(client_factory(), e, "NewPass12345")
     with SessionLocal() as db:
         assert db.query(User).filter_by(email=e).one().password_hash.startswith("$argon2id$")
+
+
+def test_register_explains_what_is_wrong_and_trims_input(anon):
+    def post(**kw):
+        return anon.post("/api/auth/register", json={"email": _email(), "display_name": "V", "password": "GoodPass123", **kw})
+    r = post(email="name@nodomain")
+    assert r.status_code == 422 and "email address" in r.json()["error"]["message"]
+    r = post(display_name="   ")
+    assert r.status_code == 422 and "name" in r.json()["error"]["message"]
+    e = _email()
+    r = post(email=f"  {e.upper()} ", display_name="  Asha  ")
+    assert r.status_code == 201 and r.json()["user"]["email"] == e.lower() and r.json()["user"]["display_name"] == "Asha"

@@ -97,6 +97,9 @@ INCIDENT_STATUSES = (
 )
 
 
+BENCHMARK_MARK = "[benchmark "  # start of Incident.observations for cases the evaluation runner opened
+
+
 class Incident(Base):
     __tablename__ = "incidents"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)

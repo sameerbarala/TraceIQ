@@ -17,6 +17,7 @@ from app.core.config import get_settings
 from app.core.db import SessionLocal
 from app.core.errors import install_error_handlers
 from app.core.registry import sync_registry
+from app.gemini.pricing import backfill_costs
 
 logging.basicConfig(level=logging.INFO, format='{"ts":"%(asctime)s","level":"%(levelname)s","logger":"%(name)s","msg":"%(message)s"}')
 log = logging.getLogger("traceiq")
@@ -35,6 +36,7 @@ async def lifespan(app: FastAPI):
     run_migrations()
     with SessionLocal() as db:
         sync_registry(db)
+        backfill_costs(db)
         for line in bootstrap(db):
             log.info("bootstrap: %s", line)
     worker_task = None

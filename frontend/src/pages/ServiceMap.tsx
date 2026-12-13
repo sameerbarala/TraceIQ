@@ -22,7 +22,7 @@ export function ServiceMap() {
       {(s.isError || d.isError) && <ErrorState error={s.error ?? d.error} />}
       {s.data && d.data ? <>
         <Card><CardBody><DependencyGraph services={s.data.services} edges={d.data.configured} observed={d.data.observed} onSelect={setSel} height={420} /></CardBody></Card>
-        <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <div className="mt-5 grid gap-5 lg:grid-cols-2">
           <Card><CardHeader title="Configured vs observed dependencies" subtitle={d.data.note} />
             <table className="w-full text-sm"><tbody>{d.data.configured.map((e) => (
               <tr key={e.source + e.target} className="border-b border-border/60"><td className="px-5 py-2">{e.source} → {e.target}</td><td className="px-5 py-2"><Badge t="muted">{e.protocol}</Badge></td>
@@ -30,7 +30,7 @@ export function ServiceMap() {
             {d.data.observed_error && <p className="p-4 text-xs text-warn">{d.data.observed_error}</p>}
             {d.data.observed.filter((o) => !d.data!.configured.some((c) => c.source === o.source && c.target === o.target)).map((o) => <p key={o.source + o.target} className="px-5 py-2 text-xs text-warn">Observed but not configured: {o.source} → {o.target}</p>)}</Card>
           <Card><CardHeader title="Components" subtitle={`checked ${new Date(s.data.checked_at).toLocaleTimeString()}`} />
-            <ul className="divide-y divide-border">{s.data.services.map((x) => <li key={x.id}><button onClick={() => setSel(x.id)} className="flex w-full cursor-pointer items-center justify-between px-5 py-3 text-sm hover:bg-surface-2"><span>{x.name}</span><StatusBadge s={x.status} /></button></li>)}</ul></Card>
+            <ul className="divide-y divide-border/60">{s.data.services.map((x) => <li key={x.id}><button onClick={() => setSel(x.id)} className="flex w-full cursor-pointer items-center justify-between px-5 py-3 text-sm hover:bg-[#f8f6fc]"><span>{x.name}</span><StatusBadge s={x.status} /></button></li>)}</ul></Card>
         </div></> : <Spinner />}
       <Sheet open={!!svc} onClose={() => setSel(null)} title={svc?.name ?? ""}>
         {svc && <div className="grid gap-4 text-sm">
@@ -38,8 +38,8 @@ export function ServiceMap() {
             <dt className="text-muted">Kind</dt><dd>{svc.kind}</dd><dt className="text-muted">Prometheus up</dt><dd>{svc.scrape_up ?? "No data"}</dd>
             <dt className="text-muted">Request rate</dt><dd>{fmtNum(svc.request_rate)} req/s</dd><dt className="text-muted">Error rate</dt><dd>{fmtPct(svc.error_rate)}</dd>
             <dt className="text-muted">p50 / p95</dt><dd>{fmtMs(svc.p50_latency_s)} / {fmtMs(svc.p95_latency_s)}</dd></dl>
-          <div><h4 className="mb-1 text-xs text-muted">Health check</h4><pre className="overflow-auto rounded bg-bg p-3 text-xs">{JSON.stringify(svc.health, null, 2)}</pre></div>
-          {svc.kind !== "database" && <Link to={`/app/telemetry?tab=logs&service=${svc.id}`} className="text-accent">View logs →</Link>}
+          <div><h4 className="mb-1 text-xs text-muted">Health check</h4><pre className="overflow-auto rounded-md bg-surface-2 p-4 font-mono text-xs">{JSON.stringify(svc.health, null, 2)}</pre></div>
+          {svc.kind !== "database" && <Link to={`/app/telemetry?tab=logs&service=${svc.id}`} className="text-accent">View logs </Link>}
         </div>}
       </Sheet>
     </>);

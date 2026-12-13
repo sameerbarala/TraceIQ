@@ -3,7 +3,7 @@ Recommendations are advice for a human operator; nothing here executes infrastru
 from __future__ import annotations
 
 HOST = "host-side (run in the TraceIQ/ directory by an authorized operator)"
-LAB = "Fault Lab → 'Perform approved recovery' (only enabled after approval)"
+LAB = "After approval, press 'Perform approved recovery' on this case (or run ./fault-lab/scripts/fault.sh clear on the host)"
 
 TEMPLATES: dict[tuple[str, str], dict] = {
     ("postgresql", "unavailable"): dict(

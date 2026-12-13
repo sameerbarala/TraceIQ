@@ -22,10 +22,11 @@ async function loadProducts() {
 const views = {
   async "/"() {
     try { await loadProducts(); } catch (e) { return `<div class="err">Catalogue unavailable: ${esc(e.message)}</div>`; }
-    return `<h1>Catalogue</h1><div class="grid">${products.map((p) => `
-      <div class="card"><div class="emoji">${p.image}</div><a href="#/product/${p.id}"><strong>${esc(p.name)}</strong></a>
-      <span class="muted">${esc(p.category)}</span><span class="price">${money(p.price_cents)}</span>
-      <button data-add="${p.id}">Add to cart</button></div>`).join("")}</div>`;
+    return `<section class="hero"><div><p class="eyebrow">ShopIQ test store</p><h1>Everyday things, delivered fast</h1>
+      <p>Pick a product, add it to your cart and check out. Every order is real inside this test system.</p></div><div class="hero-art" aria-hidden="true">🛍️</div></section>
+      <h2 class="section">Catalogue</h2><div class="grid">${products.map((p) => `
+      <div class="card"><div class="emoji">${p.image}</div><span class="cat">${esc(p.category)}</span><a href="#/product/${p.id}"><strong>${esc(p.name)}</strong></a>
+      <div class="row"><span class="price">${money(p.price_cents)}</span><button data-add="${p.id}">Add to cart</button></div></div>`).join("")}</div>`;
   },
   async "/product"(id) {
     try { if (!products.length) await loadProducts(); } catch (e) { return `<div class="err">${esc(e.message)}</div>`; }
@@ -46,11 +47,17 @@ const views = {
   },
   async "/checkout"() {
     if (!Object.keys(cart).length) return `<p>Cart is empty.</p>`;
-    return `<h1>Checkout</h1><p class="muted">Test data only. Use card 4242424242424242 (approve) or 4000000000000002 (decline).</p>
-      <form id="checkout"><label>Name<input name="name" required value="Test Customer"></label>
+    try { if (!products.length) await loadProducts(); } catch { /* summary is optional */ }
+    const lines = Object.entries(cart).map(([id, q]) => ({ p: products.find((x) => x.id == id), q })).filter((l) => l.p);
+    const total = lines.reduce((a, l) => a + l.p.price_cents * l.q, 0);
+    return `<h1>Checkout</h1><div class="checkout"><form id="checkout" class="panel"><h2>Your details</h2>
+      <label>Name<input name="name" required value="Test Customer"></label>
       <label>Email<input name="email" type="email" required value="test.customer@shopiq.test"></label>
-      <label>Test card number<input name="card" required pattern="[0-9]{12,19}" value="4242424242424242"></label>
-      <button id="pay">Place order</button></form><div id="result"></div>`;
+      <h2>Payment</h2><div class="paycard" aria-hidden="true"><span>TEST CARD</span><b>4242 4242 4242 4242</b><small>Test data only · no real payment</small></div>
+      <label>Card number<input name="card" required pattern="[0-9]{12,19}" value="4242424242424242" inputmode="numeric"></label>
+      <button id="pay">Place order</button></form>
+      <aside class="panel summary"><h2>Order summary</h2>${lines.map((l) => `<div class="line"><span>${l.p.image} ${esc(l.p.name)} × ${l.q}</span><span>${money(l.p.price_cents * l.q)}</span></div>`).join("")}
+      ${lines.length ? `<div class="line total"><span>Total</span><span>${money(total)}</span></div>` : ""}</aside></div><div id="result"></div>`;
   },
   async "/orders"() {
     const email = localStorage.getItem("shopiq_email") || "test.customer@shopiq.test";

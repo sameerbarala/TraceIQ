@@ -6,15 +6,17 @@ from datetime import datetime, timedelta, timezone
 
 import httpx
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func, select
+from sqlalchemy import func, not_, select
 from sqlalchemy.orm import Session
 
 from app.auth.deps import require
 from app.core.config import get_settings
 from app.core.db import get_db
 from app.core.errors import AppError
+from app.gemini.client import probe_model
 from app.core.registry import CONFIGURED_EDGES, SERVICE_IDS, service_defs
-from app.models import Hypothesis, Incident, InvestigationRun, ServiceDependency, User
+from app.gemini.pricing import price_for
+from app.models import BENCHMARK_MARK, EvaluationRun, Hypothesis, HypothesisEvidence, Incident, InvestigationRun, ServiceDependency, User
 from app.telemetry import sources
 
 router = APIRouter(prefix="/api", tags=["dashboard & telemetry"])
@@ -26,6 +28,13 @@ ACTIVE = ("created", "queued", "investigating", "awaiting_review", "diagnosis_co
 def _window(minutes: int, start: datetime | None, end: datetime | None) -> tuple[datetime, datetime]:
     end = end or datetime.now(timezone.utc)
     return (start or end - timedelta(minutes=minutes)), end
+
+
+# Server errors counted over the last 2 minutes, so one failed request keeps the service red long enough to be seen.
+# A 5xx series that did not exist 2 minutes ago (first error since a restart) counts in full, which rate() would miss.
+_5XX = 'shopiq_http_requests_total{status=~"5.."}'
+RECENT_ERRORS = (f"clamp_min(sum by (service) ({_5XX}) - sum by (service) ({_5XX} offset 2m), 0)"
+                 f" or sum by (service) ({_5XX})")
 
 
 async def _instant() -> tuple[dict, str | None]:
@@ -43,6 +52,11 @@ async def _instant() -> tuple[dict, str | None]:
                         continue
                     if v == v:  # drop NaN
                         out.setdefault(name, {})[svc] = v
+            for r in await sources.prom_query(c, RECENT_ERRORS):
+                try:
+                    out.setdefault("recent_errors", {})[r["metric"].get("service")] = float(r["value"][1])
+                except ValueError:
+                    continue
         return out, None
     except Exception as exc:  # noqa: BLE001
         return out, f"Prometheus unavailable: {type(exc).__name__}"
@@ -60,7 +74,8 @@ async def service_status() -> list[dict]:
             status = "healthy" if up == 1 else "unavailable" if up == 0 else "unknown"
         else:
             status = h["status"]
-            if status == "healthy" and (inst.get("error_rate", {}).get(sid) or 0) > 0.05:
+            # any failed request in the last 2 minutes marks the service degraded (no 5% allowance)
+            if status == "healthy" and ((inst.get("error_rate", {}).get(sid) or 0) > 0 or (inst.get("recent_errors", {}).get(sid) or 0) > 0):
                 status = "degraded"
         out.append({"id": sid, "name": d["display_name"], "kind": d["kind"], "status": status, "health": h,
                     "scrape_up": up, "request_rate": inst.get("request_rate", {}).get(sid),
@@ -96,6 +111,32 @@ async def dependencies(minutes: int = Query(60, ge=5, le=1440), _: User = Depend
             "note": "Database edges are configured; trace-observed DB calls appear as client spans within each service."}
 
 
+def _latest_diagnosis(db: Session, own) -> dict | None:
+    """The newest finished investigation that produced a diagnosis, with how much evidence backs its first answer."""
+    row = db.execute(select(InvestigationRun, Incident, Hypothesis).join(Incident, Incident.id == InvestigationRun.incident_id)
+                     .join(Hypothesis, (Hypothesis.run_id == InvestigationRun.id) & (Hypothesis.rank == 1))
+                     .where(own, InvestigationRun.mode == "traceiq", InvestigationRun.status == "completed")
+                     .order_by(InvestigationRun.created_at.desc()).limit(1)).first()
+    if not row:
+        return None
+    r, i, h = row
+    cited = db.scalar(select(func.count()).select_from(HypothesisEvidence).where(
+        HypothesisEvidence.hypothesis_id == h.id, HypothesisEvidence.valid.is_(True), HypothesisEvidence.relation == "supporting"))
+    return {"incident_id": i.id, "number": i.number, "title": i.title, "incident_status": i.status, "affected_service": i.affected_service,
+            "component": h.component, "category": h.category, "description": h.description, "validation": h.validation_status,
+            "evidence_cited": cited, "model": r.model, "duration_seconds": r.duration_seconds,
+            "estimated_cost_usd": r.estimated_cost_usd, "created_at": r.created_at}
+
+
+def _latest_benchmark(db: Session) -> dict | None:
+    ev = db.scalar(select(EvaluationRun).where(EvaluationRun.status == "completed").order_by(EvaluationRun.created_at.desc()).limit(1))
+    sides = {a: (ev.summary or {}).get(a, {}) for a in ("traceiq", "baseline")} if ev else {}
+    if not ev or not all(s.get("evaluated") for s in sides.values()):
+        return None
+    return {"id": ev.id, "model": ev.model, "finished_at": ev.finished_at,
+            **{a: {"correct": round(s["top1_accuracy"] * s["evaluated"]), "evaluated": s["evaluated"]} for a, s in sides.items()}}
+
+
 @router.get("/dashboard")
 async def dashboard(minutes: int = Query(60, ge=5, le=1440), start: datetime | None = None, end: datetime | None = None,
                     service: str | None = Query(None, pattern="^(api-gateway|order-service|payment-service|postgresql)$"),
@@ -105,9 +146,11 @@ async def dashboard(minutes: int = Query(60, ge=5, le=1440), start: datetime | N
     counts = {s: 0 for s in ("healthy", "degraded", "unavailable", "unknown")}
     for s in svcs:
         counts[s["status"]] = counts.get(s["status"], 0) + 1
-    inc_counts = dict(db.execute(select(Incident.status, func.count()).group_by(Incident.status)).all())
-    recent = db.scalars(select(Incident).order_by(Incident.created_at.desc()).limit(8)).all()
-    runs = db.scalars(select(InvestigationRun).where(InvestigationRun.mode == "traceiq").order_by(InvestigationRun.created_at.desc()).limit(8)).all()
+    # The evaluation runner opens its own incidents; they belong to the Evaluation page, not to the on-call picture.
+    own = not_(Incident.observations.startswith(BENCHMARK_MARK, autoescape=True))
+    inc_counts = dict(db.execute(select(Incident.status, func.count()).where(own).group_by(Incident.status)).all())
+    recent = db.scalars(select(Incident).where(own).order_by(Incident.created_at.desc()).limit(6)).all()
+    runs = db.scalars(select(InvestigationRun).join(Incident, Incident.id == InvestigationRun.incident_id).where(own, InvestigationRun.mode == "traceiq").order_by(InvestigationRun.created_at.desc()).limit(6)).all()
     top = {h.run_id: h for h in db.scalars(select(Hypothesis).where(Hypothesis.rank == 1, Hypothesis.run_id.in_([r.id for r in runs])))}
     # time series for charts
     series: dict = {}
@@ -130,6 +173,7 @@ async def dashboard(minutes: int = Query(60, ge=5, le=1440), start: datetime | N
         "incidents": {"active": sum(v for k, v in inc_counts.items() if k in ACTIVE), "resolved": inc_counts.get("resolved", 0),
                       "inconclusive": inc_counts.get("inconclusive", 0), "failed": inc_counts.get("failed", 0),
                       "by_status": inc_counts},
+        "latest_diagnosis": _latest_diagnosis(db, own), "benchmark": _latest_benchmark(db),
         "recent_incidents": [{"id": i.id, "number": i.number, "title": i.title, "severity": i.severity, "status": i.status,
                               "affected_service": i.affected_service, "created_at": i.created_at} for i in recent],
         "recent_investigations": [{"id": r.id, "incident_id": r.incident_id, "status": r.status, "stage": r.stage,
@@ -158,6 +202,50 @@ def logs(minutes: int = Query(30, ge=1, le=1440), start: datetime | None = None,
     recs = list(reversed(recs))
     items = [redact({k: v for k, v in r.items() if k != "_ts"}) for r in recs[(page - 1) * page_size: page * page_size]]
     return {"items": items, "total": len(recs), "page": page, "page_size": page_size, "source": st.dict()}
+
+
+def summarize_checkouts(recs: list[dict], limit: int) -> list[dict]:
+    """One row per checkout request, newest first, joined by trace ID from log records in time order.
+
+    A declined card is a normal HTTP 200 for the services, so the result comes from the checkout's own log events."""
+    by_trace: dict[str, list[dict]] = {}
+    for r in recs:
+        if r.get("trace_id"):
+            by_trace.setdefault(r["trace_id"], []).append(r)
+    rows = []
+    for tid, group in by_trace.items():
+        req = next((r for r in group if r.get("service") == "api-gateway" and r.get("event") == "http_request"
+                    and r.get("path") == "/api/checkout"), None)
+        if req is None:
+            continue
+        events = {r.get("message") for r in group if r.get("event") == "payment_processed"}
+        code = int(req.get("status_code") or 0)
+        errors = [r for r in group if r.get("level") == "ERROR"]
+        if code >= 500:
+            result = "failed"
+        elif code >= 400:
+            result = "rejected"
+        elif "payment declined" in events:
+            result = "declined"
+        elif "payment authorized" in events:
+            result = "paid"
+        else:
+            result = "unknown"
+        # The earliest error is the one closest to where the request went wrong.
+        reason = "card declined" if result == "declined" else (errors[0].get("message") if errors and result != "paid" else None)
+        rows.append({"trace_id": tid, "at": req["timestamp"], "result": result, "reason": reason,
+                     "service": errors[0].get("service") if errors and result == "failed" else None,
+                     "status_code": code, "duration_ms": req.get("duration_ms")})
+    rows.sort(key=lambda r: r["at"], reverse=True)
+    return rows[:limit]
+
+
+@router.get("/telemetry/checkouts")
+def checkouts(minutes: int = Query(60, ge=1, le=1440), limit: int = Query(8, ge=1, le=100), _: User = Depends(require("view"))):
+    from app.telemetry.redaction import redact
+    ws, we = _window(minutes, None, None)
+    recs, st = sources.read_logs(ws, we, limit=20000)
+    return {"items": [{**r, "reason": redact({"m": r["reason"]})["m"]} for r in summarize_checkouts(recs, limit)], "source": st.dict()}
 
 
 @router.get("/telemetry/metrics")
@@ -205,13 +293,8 @@ async def settings_status(user: User = Depends(require("view"))):
     s = get_settings()
     gemini = {"configured": bool(s.gemini_api_key), "model": s.gemini_model, "reachable": None, "detail": None}
     if s.gemini_api_key and user.role == "admin":
-        try:
-            from google import genai
-            client = genai.Client(api_key=s.gemini_api_key)
-            m = await client.aio.models.get(model=s.gemini_model)
-            gemini.update(reachable=True, detail=f"model available: {getattr(m, 'display_name', s.gemini_model)}")
-        except Exception as exc:  # noqa: BLE001
-            gemini.update(reachable=False, detail=f"{type(exc).__name__}: {str(exc)[:160]}")
+        ok, detail = await probe_model()
+        gemini.update(reachable=ok, detail=detail)
     conn = {}
     async with httpx.AsyncClient(timeout=3) as c:
         for name, url in (("prometheus", f"{s.prometheus_url}/-/ready"), ("jaeger", f"{s.jaeger_url}/api/services"),
@@ -227,5 +310,5 @@ async def settings_status(user: User = Depends(require("view"))):
             "limits": {"max_rounds": s.investigation_max_rounds, "token_budget": s.investigation_token_budget,
                        "max_evidence": s.investigation_max_evidence, "gemini_timeout_s": s.gemini_timeout_seconds,
                        "gemini_max_retries": s.gemini_max_retries},
-            "pricing": {"input_per_mtok": s.gemini_price_input_per_mtok, "output_per_mtok": s.gemini_price_output_per_mtok},
+            "pricing": dict(zip(("input_per_mtok", "output_per_mtok"), price_for(s.gemini_model) or (None, None))),
             "session_ttl_minutes": s.session_ttl_minutes, "cookie_secure": s.cookie_secure}
